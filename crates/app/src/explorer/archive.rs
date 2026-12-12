@@ -12,7 +12,7 @@ use arke_core::archive::{
     ArchiveError, ArchiveKind, ArchiveListing, archive_kind, extract_entry, list, list_path,
 };
 use arke_core::{Entry, EntryKind, Gen, NavKind};
-use gpui::{Context, SharedString};
+use gpui::{AppContext, Context, SharedString};
 
 use super::{AppEvent, Explorer, spawn_thread};
 

@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: moyo-zip-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     if: github.repository == 'moyokurumi/Arke'
