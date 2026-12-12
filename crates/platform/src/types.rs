@@ -901,6 +901,9 @@ pub struct CloudScan {
 /// What a file dialog asks for (Settings' Browse buttons).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PickRequest {
+    /// Pick a directory rather than an existing file.
+    #[serde(default)]
+    pub directories: bool,
     /// Dialog title.
     pub title: String,
     /// Name of the file type filter ("Images").

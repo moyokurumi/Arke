@@ -232,6 +232,12 @@ pub enum ArchiveError {
         /// Format label.
         format: &'static str,
     },
+    /// Opening one file inside this kind of archive isn't supported; extract the archive first.
+    #[error("{}", t!("archive.entry_unsupported", format = .format))]
+    EntryUnsupported {
+        /// Format label.
+        format: &'static str,
+    },
 }
 
 /// An error reported by Windows' libarchive (archiveint.dll) or by tar.exe.
@@ -463,6 +469,12 @@ fn rar_volumes(first: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether a file can be extracted, by name.
+pub fn is_browsable_zip(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("zip"))
+}
+
+/// The kind of archive determined from its file name.
 pub fn archive_kind(name: &str) -> Option<ArchiveKind> {
     suffix_len(name).map(|(_, kind)| kind)
 }
@@ -519,6 +531,66 @@ pub struct ExtractOptions<'a> {
     /// by entry on this thread. Other formats always use one. The caller passes more only where
     /// writing in parallel pays (solid-state drives).
     pub workers: usize,
+}
+
+/// Preserve Windows' download mark on a new file extracted from a ZIP.
+pub fn preserve_zip_zone(archive: &Path, dest: &Path) -> Result<(), ArchiveError> {
+    let Some(zone) = zip_zone(archive)? else {
+        return Ok(());
+    };
+    write_zip_zone(dest, &zone)
+}
+
+#[cfg(windows)]
+fn zone_stream(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(":Zone.Identifier");
+    PathBuf::from(name)
+}
+
+fn zip_zone(path: &Path) -> Result<Option<std::sync::Arc<[u8]>>, ArchiveError> {
+    #[cfg(windows)]
+    {
+        match File::open(zone_stream(path)) {
+            Ok(file) => {
+                let mut buf = Vec::new();
+                file.take(65_537)
+                    .read_to_end(&mut buf)
+                    .map_err(|source| ArchiveError::Read {
+                        path: path.to_path_buf(),
+                        source,
+                    })?;
+                if buf.len() > 65_536 {
+                    return Err(ArchiveError::Read {
+                        path: path.to_path_buf(),
+                        source: io::Error::new(io::ErrorKind::InvalidData, "invalid download mark"),
+                    });
+                }
+                Ok(Some(buf.into()))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(ArchiveError::Read {
+                path: path.to_path_buf(),
+                source,
+            }),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+fn write_zip_zone(path: &Path, zone: &[u8]) -> Result<(), ArchiveError> {
+    #[cfg(windows)]
+    fs::write(zone_stream(path), zone).map_err(|source| ArchiveError::Write {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    #[cfg(not(windows))]
+    let _ = (path, zone);
+    Ok(())
 }
 
 /// Extracts into `dest`, creating it if needed.
@@ -1043,6 +1115,116 @@ fn display_name(raw: &[u8], decode_legacy: &dyn Fn(&[u8]) -> String) -> String {
     name.replace('\\', "/").trim_end_matches('/').to_owned()
 }
 
+/// Extracts one entry of an archive (an `ArchiveItem` path from [`list`]) to `dest`. Returns
+/// whether the entry was found. zip, tar and tar.gz only for now: the other kinds need the whole
+/// archive extracted ([`extract`]) or the system's libarchive.
+pub fn extract_entry(
+    kind: ArchiveKind,
+    reader: impl Read + io::Seek + 'static,
+    entry: &str,
+    dest: &Path,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+) -> Result<bool, ArchiveError> {
+    crate::fs::debug_assert_not_ui_thread("extract_entry", dest);
+    let name = |raw: &[u8]| display_name(raw, decode_legacy);
+    match kind {
+        ArchiveKind::Zip => {
+            let mut zip =
+                zip::ZipArchive::new(reader).map_err(|source| ArchiveError::NotZip { source })?;
+            for i in 0..zip.len() {
+                let info = zip
+                    .by_index_data(i)
+                    .map_err(|source| ArchiveError::CorruptZip { source })?;
+                if info.is_dir() || name(info.name_raw()) != entry {
+                    continue;
+                }
+                if info.encrypted() {
+                    return Err(ArchiveError::Encrypted);
+                }
+                let mut file = zip
+                    .by_index(i)
+                    .map_err(|source| ArchiveError::CorruptZip { source })?;
+                if file.is_symlink() || safe_relative_path(file.name_raw(), decode_legacy).is_none()
+                {
+                    return Ok(false);
+                }
+                let size = file.size();
+                let cancel = AtomicBool::new(false);
+                let opts = ExtractOptions {
+                    cancel: &cancel,
+                    progress: &|_| {},
+                    decode_legacy: &|_| String::new(),
+                    password: None,
+                    workers: 1,
+                };
+                return Ok(matches!(
+                    write_new_file(dest, &mut file, Some(size), &mut |_| {}, &opts)?,
+                    Written::Done
+                ));
+            }
+            Ok(false)
+        }
+        ArchiveKind::Tar => extract_tar_entry(reader, entry, dest, decode_legacy),
+        ArchiveKind::TarGz => extract_tar_entry(
+            flate2::read::GzDecoder::new(reader),
+            entry,
+            dest,
+            decode_legacy,
+        ),
+        ArchiveKind::SevenZip
+        | ArchiveKind::TarXz
+        | ArchiveKind::TarBz2
+        | ArchiveKind::TarZst
+        | ArchiveKind::Rar => Err(ArchiveError::EntryUnsupported {
+            format: kind.label(),
+        }),
+    }
+}
+
+fn extract_tar_entry(
+    reader: impl Read,
+    entry: &str,
+    dest: &Path,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+) -> Result<bool, ArchiveError> {
+    let mut archive = tar::Archive::new(reader);
+    let entries = archive
+        .entries()
+        .map_err(|source| ArchiveError::NotTar { source })?;
+    for file in entries {
+        let mut file = file.map_err(|source| ArchiveError::CorruptTar { source })?;
+        let path = display_name(&file.path_bytes(), decode_legacy);
+        if file.header().entry_type() == tar::EntryType::Directory || path != entry {
+            continue;
+        }
+        copy_entry_to(&mut file, dest)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn copy_entry_to(reader: &mut impl Read, dest: &Path) -> Result<(), ArchiveError> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|source| ArchiveError::Create {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    let mut out = File::create(dest).map_err(|source| ArchiveError::Create {
+        path: dest.to_path_buf(),
+        source,
+    })?;
+    io::copy(reader, &mut out).map_err(|source| ArchiveError::Read {
+        path: dest.to_path_buf(),
+        source,
+    })?;
+    out.flush().map_err(|source| ArchiveError::Write {
+        path: dest.to_path_buf(),
+        source,
+    })?;
+    Ok(())
+}
+
 /// Lists an archive file of any kind without extracting it; see [`list`].
 pub fn list_path(
     kind: ArchiveKind,
@@ -1445,6 +1627,7 @@ fn copy_entry(
 /// What the first pass learns about a zip entry, from the central directory alone.
 #[derive(Default)]
 struct ZipEntryInfo {
+    zone: Option<std::sync::Arc<[u8]>>,
     /// Needs the password (folders never do).
     encrypted: bool,
     /// Its compression method's id, to name one Arke can't read.
@@ -1481,6 +1664,7 @@ fn extract_zip(
     dest: &Path,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
+    let zone = zip_zone(archive)?;
     let reopen = source.reopen_handle(archive);
     let mut zip = zip::ZipArchive::new(BufReader::new(source))
         .map_err(|source| ArchiveError::NotZip { source })?;
@@ -1498,6 +1682,7 @@ fn extract_zip(
             )]
             let method = entry.compression().to_u16();
             ZipEntryInfo {
+                zone: zone.clone(),
                 encrypted: entry.encrypted() && !entry.is_dir(),
                 method,
                 rel: places.relative(entry.name_raw(), opts.decode_legacy),
@@ -1596,7 +1781,16 @@ fn extract_zip_entry<R: Read + io::Seek>(
         Err(ArchiveError::Read { .. }) if encrypted => Err(ArchiveError::WrongPassword),
         written => written,
     };
-    Ok(ZipOutcome::File(written?))
+    let written = written?;
+    if matches!(written, Written::Done)
+        && let Some(zone) = &info.zone
+        && let Err(error) = write_zip_zone(&target, zone)
+    {
+        // This path was just created by the extraction. Do not leave an unmarked copy.
+        let _ = fs::remove_file(&target);
+        return Err(error);
+    }
+    Ok(ZipOutcome::File(written))
 }
 
 /// Maps a zip error for an entry (`encrypted`: a password was needed for it; `method`: its
@@ -1991,6 +2185,28 @@ mod tests {
             ]
         );
         assert!(!sb.0.join("dir").exists(), "listing extracts nothing");
+    }
+
+    #[test]
+    fn extracts_one_entry_by_its_archive_path() {
+        let sb = Sandbox::new("zip-one");
+        let zip = sb.0.join("a.zip");
+        write_zip(&zip, &[(b"dir/report.txt", b"hello"), (b"b.bin", b"xy")]);
+        let dest = sb.0.join("out").join("report.txt");
+        let read = File::open(&zip).unwrap();
+        assert!(
+            extract_entry(ArchiveKind::Zip, read, "dir/report.txt", &dest, &fake_big5).unwrap()
+        );
+        assert_eq!(fs::read(&dest).unwrap(), b"hello");
+        let read = File::open(&zip).unwrap();
+        assert!(
+            !extract_entry(ArchiveKind::Zip, read, "dir/missing.txt", &dest, &fake_big5).unwrap()
+        );
+        let read = File::open(&zip).unwrap();
+        assert!(matches!(
+            extract_entry(ArchiveKind::SevenZip, read, "x", &dest, &fake_big5),
+            Err(ArchiveError::EntryUnsupported { format: "7z" })
+        ));
     }
 
     #[test]

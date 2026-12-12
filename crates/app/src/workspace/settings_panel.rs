@@ -286,6 +286,7 @@ impl Browse {
             ),
         };
         crate::shell::PickRequest {
+            directories: false,
             title: title.into_owned(),
             filter_name: filter_name.into_owned(),
             patterns: patterns.to_owned(),

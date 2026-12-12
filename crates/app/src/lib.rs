@@ -239,7 +239,11 @@ pub fn run() -> std::process::ExitCode {
     let mut args = parse_args();
     // As the folder handler the shell hands over every folder, virtual ones included: what Arke
     // can't show goes to Explorer right away, before anything is initialized.
-    if let Some(target) = args.path.as_deref().and_then(Path::to_str) {
+    if let Some(target) = args.path.as_deref().and_then(Path::to_str)
+        // A real ZIP passed directly (e.g. Chrome) is different from an Explorer shell
+        // namespace pointing inside one. Leave the latter's takeover policy unchanged.
+        && !crate::explorer::is_zip_file(Path::new(target))
+    {
         // A Linux desktop hands its file manager GIO's URIs too (`trash:///`, `sftp://`).
         #[cfg(target_os = "linux")]
         let route = arke_core::takeover::route_desktop_uri(target)

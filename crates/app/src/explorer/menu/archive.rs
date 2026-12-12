@@ -208,6 +208,60 @@ impl Explorer {
         );
     }
 
+    /// The explicit destination from the ZIP browsing dialog. Keep archive subfolders as-is.
+    pub(in crate::explorer) fn extract_zip_to(
+        &mut self,
+        path: PathBuf,
+        dest: PathBuf,
+        show: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let name = path
+            .file_name()
+            .map_or_default(|n| n.to_string_lossy().into_owned());
+        let (job, ops) =
+            crate::op_center::OpCenter::begin(cx, "op.extract", Some((name.clone(), 1)));
+        self.queue_archive_job(
+            ExtractJob {
+                name,
+                archive: None,
+                compress: false,
+                job,
+                ops,
+                progress: ExtractProgress::default(),
+                claim: None,
+            },
+            "extract-zip-to",
+            move |shell, progress, ops| {
+                let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
+                let result = archive::extract(
+                    &path,
+                    &dest,
+                    archive::ArchiveKind::Zip,
+                    &ExtractOptions {
+                        cancel: &ops.cancel,
+                        progress,
+                        decode_legacy: &decode,
+                        password: None,
+                        workers: archive_workers(shell, &path, &dest),
+                    },
+                );
+                if show
+                    && result.as_ref().is_ok_and(|summary| !summary.cancelled)
+                    && let Err(error) = shell.open(&dest, None)
+                {
+                    log::warn!("could not open extracted folder: {error}");
+                }
+                AppEvent::ExtractDone {
+                    job,
+                    result,
+                    folder: None,
+                }
+            },
+            cx,
+        );
+    }
+
     /// Zips into the same folder, named after the first item, or after the folder for several
     /// items (made unique). Runs in the background with cancellable progress in the banner, after
     /// this tab's extraction or compression running now, if any (#407).

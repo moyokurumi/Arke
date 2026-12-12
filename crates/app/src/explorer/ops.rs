@@ -1271,6 +1271,10 @@ impl Explorer {
 
     /// Puts the selected files on the clipboard, to be moved (`cut`) or copied.
     pub(super) fn put_on_clipboard(&mut self, cut: bool, cx: &mut Context<Self>) {
+        if self.archive.is_some() {
+            self.archive_read_only(cx);
+            return;
+        }
         let targets = self.selected_targets();
         if targets.is_empty() {
             return;
@@ -1383,6 +1387,10 @@ impl Explorer {
     }
 
     pub(super) fn paste_files(&mut self, _: &PasteFiles, _: &mut Window, cx: &mut Context<Self>) {
+        if self.archive.is_some() {
+            self.archive_read_only(cx);
+            return;
+        }
         let Some(dest) = self.current_path().map(PathBuf::from) else {
             return;
         };
@@ -1797,6 +1805,10 @@ impl Explorer {
     }
 
     fn delete(&mut self, recycle: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.archive.is_some() {
+            self.archive_read_only(cx);
+            return;
+        }
         let targets = self.selected_targets();
         if targets.is_empty() {
             return;
@@ -1908,6 +1920,10 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.archive.is_some() {
+            self.archive_read_only(cx);
+            return;
+        }
         if self.search.mode {
             return;
         }
@@ -2331,6 +2347,10 @@ impl Explorer {
     /// Creates a new folder or file in the folder shown (`row: None`) or in the expanded tree
     /// folder `row`, picking a name not taken there, then starts renaming it once it appears.
     fn create_new(&mut self, kind: NewItem, row: Option<&Arc<str>>, cx: &mut Context<Self>) {
+        if self.archive.is_some() {
+            self.archive_read_only(cx);
+            return;
+        }
         let Some(shown) = self.current_path().map(Path::to_path_buf) else {
             return;
         };

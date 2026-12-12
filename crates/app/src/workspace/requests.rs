@@ -35,6 +35,10 @@ impl Workspace {
         use arke_core::takeover::Target;
         match target {
             Target::Folder(path) => {
+                if crate::explorer::is_zip_file(&path) {
+                    self.open_archive_tab(path, true, window, cx);
+                    return;
+                }
                 if let Some((tab, pane)) = self.tab_showing(&path, cx) {
                     self.activate_pane(tab, pane, window, cx);
                     self.active_view()

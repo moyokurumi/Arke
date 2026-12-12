@@ -650,6 +650,7 @@ impl Explorer {
         if self.toolbar.end() {
             window.request_animation_frame();
         }
+        let zip_extract = self.render_zip_extract_button(cx);
         let this = cx.entity().downgrade();
         // A right click no button of the row takes (Up, the room around it) opens the bar's menu
         // too, so "Edit layout…" is within reach of the whole bar.
@@ -692,6 +693,7 @@ impl Explorer {
                     .child(path),
             )
             .child(info)
+            .children(zip_extract)
             .child(super::view::buttons::vertical_divider())
             .child(view)
             .into_any_element()

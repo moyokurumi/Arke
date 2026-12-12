@@ -189,6 +189,7 @@ impl Explorer {
                 .update(cx, |p, cx| p.render_quick_look(window, cx)),
             self.render_confirm(window, cx),
             self.render_conflicts(window, cx),
+            self.render_zip_extract_dialog(window, cx),
         ]
         .into_iter()
         .flatten()

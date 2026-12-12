@@ -1,0 +1,45 @@
+name: Moyo ZIP Windows build
+
+on:
+  push:
+    branches: [moyo/zip-explorer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: github.repository == 'moyokurumi/Arke'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test ZIP browsing and extraction
+        run: |
+          cargo test --locked -p arke-core archive::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p arke-app --lib archive_browse::
+      - name: Build portable x64
+        run: cargo build --locked -p arke-app --bin arke --profile release-fast
+      - name: Stage portable copy
+        shell: pwsh
+        run: |
+          New-Item -Path staging -ItemType Directory | Out-Null
+          Copy-Item target/release-fast/arke.exe staging/ArkeMoyo.exe
+          New-Item -Path staging/portable.txt -ItemType File | Out-Null
+          Copy-Item LICENSE,NOTICE,THIRD_PARTY_LICENSES.md,THIRD_PARTY_NOTICES.md staging
+          Copy-Item tools/moyo-zip/README.md,tools/moyo-zip/Register-Zip.ps1 staging
+          Get-FileHash staging/ArkeMoyo.exe -Algorithm SHA256 |
+            ForEach-Object { $_.Hash } | Set-Content -Encoding ascii staging/SHA256.txt
+          Add-Content staging/README.md ("Source: https://github.com/moyokurumi/Arke/tree/" + $env:GITHUB_SHA)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ArkeMoyo-Zip-Windows-x64
+          path: staging/
+          if-no-files-found: error
