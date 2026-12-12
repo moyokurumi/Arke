@@ -3,6 +3,7 @@ name: Moyo ZIP Windows build
 on:
   push:
     branches: [moyo/zip-explorer]
+    paths-ignore: ['tools/moyo-zip/installer/**', '.github/workflows/moyo-installer.yml', '.github/workflows/moyo-zip.yml']
   workflow_dispatch:
 
 permissions:
