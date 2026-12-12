@@ -42,7 +42,7 @@ Name: "{autoprograms}\{#Product}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{a
 Root: HKCU; Subkey: "Software\Classes\{#ZipProgId}"; ValueType: string; ValueData: "{#Product} (Installed)"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\{#ZipProgId}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#ExeName},0"
 Root: HKCU; Subkey: "Software\Classes\{#ZipProgId}\shell\open\command"; ValueType: string; ValueData: """{app}\{#ExeName}"" ""%1"""
-Root: HKCU; Subkey: "Software\Classes\.zip\OpenWithProgids"; ValueType: none; ValueName: "{#ZipProgId}"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.zip\OpenWithProgids"; ValueType: string; ValueName: "{#ZipProgId}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Moyokurumi\ArkeZipInstalled\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#Product} (Installed)"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Moyokurumi\ArkeZipInstalled\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Browse and extract ZIP archives in Arke."
 Root: HKCU; Subkey: "Software\Moyokurumi\ArkeZipInstalled\Capabilities\FileAssociations"; ValueType: string; ValueName: ".zip"; ValueData: "{#ZipProgId}"
