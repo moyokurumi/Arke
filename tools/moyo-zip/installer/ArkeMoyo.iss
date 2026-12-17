@@ -50,3 +50,51 @@ Root: HKCU; Subkey: "Software\Moyokurumi\ArkeZipInstalled\Capabilities"; ValueTy
 Root: HKCU; Subkey: "Software\Moyokurumi\ArkeZipInstalled\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Browse and extract ZIP archives in Arke."
 Root: HKCU; Subkey: "Software\Moyokurumi\ArkeZipInstalled\Capabilities\FileAssociations"; ValueType: string; ValueName: ".zip"; ValueData: "{#ZipProgId}"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Arke Moyo ZIP (Installed)"; ValueData: "Software\Moyokurumi\ArkeZipInstalled\Capabilities"; Flags: uninsdeletevalue
+
+
+[Run]
+Filename: "{app}\{#ExeName}"; Parameters: "--after-update 0"; Check: LaunchAfterUpdate; Flags: nowait runasoriginaluser
+Filename: "{app}\{#ExeName}"; Parameters: "--from-setup --background"; Check: LaunchInBackground; Flags: nowait runasoriginaluser
+
+[Code]
+function HasMoyoFlag(Flag: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Flag) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function LaunchAfterUpdate: Boolean;
+begin
+  Result := WizardSilent and HasMoyoFlag('/LAUNCH') and not HasMoyoFlag('/BACKGROUND');
+end;
+
+function LaunchInBackground: Boolean;
+begin
+  Result := WizardSilent and HasMoyoFlag('/LAUNCH') and HasMoyoFlag('/BACKGROUND');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe, WorkDir: String;
+  ExitCode: Integer;
+begin
+  Result := '';
+  if not (LaunchAfterUpdate or LaunchInBackground) then
+    Exit;
+  WorkDir := ExpandConstant('{app}');
+  Exe := ExpandConstant('{app}\{#ExeName}');
+  if not FileExists(Exe) then
+    Exit;
+  { Address this per-directory instance. Do not kill processes or close official Arke. }
+  if not Exec(Exe, '--quit', WorkDir, SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Result := 'Could not ask Arke Moyo ZIP to close. Close it and retry.'
+  else if ExitCode <> 0 then
+    Result := 'Arke Moyo ZIP did not close in time. Close it and retry.';
+end;

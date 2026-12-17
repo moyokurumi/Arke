@@ -177,6 +177,44 @@ jobs:
           } finally {
             if (Test-Path -LiteralPath $uninstall) { Run-Setup $uninstall $flags }
           }
+      - name: Verify the updater closes and relaunches only the installed Moyo instance
+        if: github.ref == 'refs/heads/moyo/update-validation'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:RUNNER_TEMP 'Moyo running update test'
+          $setup = Join-Path $PWD 'output\ArkeMoyo-Zip-Setup-x64.exe'
+          $exe = Join-Path $dest 'ArkeMoyoInstalled.exe'
+          $uninstall = Join-Path $dest 'unins000.exe'
+          $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          function Run-Checked($file, $arguments) {
+            $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "Setup operation exited $($p.ExitCode)" }
+          }
+          function Find-Moyo {
+            Get-Process -Name ArkeMoyoInstalled -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+          }
+          try {
+            Run-Checked $setup "$flags /DIR=""$dest"""
+            # This test exercises installer lifecycle; it cannot use the public feed.
+            Start-Process -FilePath $exe -ArgumentList '--background' -WorkingDirectory $dest -WindowStyle Hidden
+            Start-Sleep -Seconds 4
+            $old = @(Find-Moyo)
+            if ($old.Count -ne 1) { throw 'Expected one running test instance' }
+            $oldId = $old[0].Id
+            Run-Checked $setup "$flags /LAUNCH /BACKGROUND"
+            $new = @()
+            for ($i = 0; $i -lt 20; $i++) {
+              $new = @(Find-Moyo)
+              if ($new.Count -eq 1 -and $new[0].Id -ne $oldId) { break }
+              Start-Sleep -Milliseconds 500
+            }
+            if ($new.Count -ne 1 -or $new[0].Id -eq $oldId) { throw 'Expected replacement running instance' }
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash stage/ArkeMoyo.exe).Hash) { throw 'Unexpected installed binary' }
+            Write-Output 'Running Moyo instance exited and was relaunched by the silent installer.'
+          } finally {
+            if (Test-Path -LiteralPath $exe) { Run-Checked $exe '--quit' }
+            if (Test-Path -LiteralPath $uninstall) { Run-Checked $uninstall $flags }
+          }
       - name: Save reproducible current source with the installer
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
