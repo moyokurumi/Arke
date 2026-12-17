@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use arke_core::archive::{
     self, ExtractOptions, ExtractProgress, ExtractSummary, archive_kind, folder_name_for,
 };
+use arke_core::NavKind;
 use gpui::Context;
 use parking_lot::Mutex;
 use rust_i18n::t;
@@ -31,6 +32,8 @@ pub(crate) struct ExtractJob {
     /// The folder it makes its new folder or zip in, and that name (lowercase): taken for the jobs
     /// queued after it, before it exists.
     claim: Option<(PathBuf, String)>,
+    /// An explicit ZIP destination to open in Arke when extraction succeeds.
+    open_after: Option<PathBuf>,
 }
 
 /// The file's name says it is an archive Arke extracts.
@@ -169,6 +172,7 @@ impl Explorer {
                 ops,
                 progress: ExtractProgress::default(),
                 claim,
+                open_after: None,
             },
             "extract",
             move |shell, progress, ops| {
@@ -216,7 +220,7 @@ impl Explorer {
     }
 
     /// The explicit destination from the ZIP browsing dialog. Keep archive subfolders as-is.
-    pub(in crate::explorer) fn extract_zip_to(
+    pub(crate) fn extract_zip_to(
         &mut self,
         path: PathBuf,
         dest: PathBuf,
@@ -237,6 +241,7 @@ impl Explorer {
                 ops,
                 progress: ExtractProgress::default(),
                 claim: None,
+                open_after: show.then(|| dest.clone()),
             },
             "extract-zip-to",
             move |shell, progress, ops| {
@@ -255,12 +260,6 @@ impl Explorer {
                         workers: archive_workers(shell, &path, &dest),
                     },
                 );
-                if show
-                    && result.as_ref().is_ok_and(|summary| !summary.cancelled)
-                    && let Err(error) = shell.open(&dest, None)
-                {
-                    log::warn!("could not open extracted folder: {error}");
-                }
                 AppEvent::ExtractDone {
                     job,
                     result,
@@ -301,6 +300,7 @@ impl Explorer {
                 ops,
                 progress: ExtractProgress::default(),
                 claim,
+                open_after: None,
             },
             "compress",
             move |shell, progress, ops| {
@@ -520,6 +520,7 @@ impl Explorer {
         let archive = job
             .as_ref()
             .and_then(|j| j.archive.as_ref().map(|(path, _)| path.clone()));
+        let open_after = job.as_ref().and_then(|job| job.open_after.clone());
         let name = match job {
             Some(job) => {
                 // The count the job ends with, not the last progress tick the writer got to.
@@ -546,6 +547,9 @@ impl Explorer {
                 }
             }
             Ok(s) => {
+                if !s.cancelled && let Some(dest) = open_after {
+                    self.navigate(dest, NavKind::New, cx);
+                }
                 let count = s.files as usize;
                 let mut msg = if s.cancelled {
                     tn!("extract.cancelled", count).into_owned()

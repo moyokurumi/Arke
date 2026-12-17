@@ -92,3 +92,34 @@ fn a_zip_opens_as_virtual_folders(cx: &mut TestAppContext) {
     );
     assert_eq!(names(&view, cx), ["a.zip", "plain.txt"]);
 }
+
+#[gpui::test]
+fn zip_completion_shows_the_destination_in_arke_only_when_requested(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let zip = temp.path().join("sample.zip");
+    let hidden = temp.path().join("Do not show");
+    let shown = temp.path().join("Show in Arke");
+    std::fs::write(&zip, zip_bytes(&[("report.txt", b"hello")])).unwrap();
+
+    let fs = FakeFs::new();
+    let shell = Arc::new(FakeShell::default());
+    fs.insert_dir(r"C:\z", vec![]);
+    fs.insert_dir(shown.to_string_lossy().as_ref(), vec![file("report.txt", 5)]);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\z");
+    wait_until(cx, &view, "initial folder", loaded(r"C:\z"));
+
+    view.update(cx, |v, cx| {
+        v.extract_zip_to(zip.clone(), hidden.clone(), false, cx);
+    });
+    wait_until(cx, &view, "unchecked extraction complete", |v| v.archives.jobs.is_empty());
+    assert_eq!(std::fs::read(hidden.join("report.txt")).unwrap(), b"hello");
+    assert!(view.update(cx, |v, _| v.current_path() == Some(Path::new(r"C:\z"))));
+
+    view.update(cx, |v, cx| {
+        v.extract_zip_to(zip, shown.clone(), true, cx);
+    });
+    wait_until(cx, &view, "destination opened in Arke", loaded(shown.to_string_lossy().as_ref()));
+    assert_eq!(std::fs::read(shown.join("report.txt")).unwrap(), b"hello");
+    assert_eq!(names(&view, cx), ["report.txt"]);
+    assert!(shell.opened.lock().is_empty(), "no external Explorer launch");
+}
