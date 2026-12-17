@@ -1,3 +1,6 @@
+#ifndef MoyoVersion
+#define MoyoVersion "0.12.3.1"
+#endif
 #define Product "Arke Moyo ZIP"
 #define ExeName "ArkeMoyoInstalled.exe"
 #define ZipProgId "Moyokurumi.ArkeZip.Installed"
@@ -5,7 +8,7 @@
 [Setup]
 AppId=Moyokurumi.ArkeZip.Installed
 AppName={#Product}
-AppVersion=0.12.3.1
+AppVersion={#MoyoVersion}
 AppPublisher=Moyokurumi
 AppPublisherURL=https://github.com/moyokurumi/Arke
 DefaultDirName={localappdata}\Programs\Arke Moyo ZIP

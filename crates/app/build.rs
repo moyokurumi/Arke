@@ -303,6 +303,16 @@ fn main() {
     let channel = env_or("ARKE_CHANNEL", || "dev".into());
     let commit = env_or("ARKE_COMMIT", git_commit);
     let repo = env_or("ARKE_RELEASES_REPO", String::new);
+    println!("cargo:rerun-if-env-changed=ARKE_MOYO_UPDATE_PUBKEY");
+    if repo == "moyokurumi/Arke" {
+        let key = std::env::var("ARKE_MOYO_UPDATE_PUBKEY").unwrap_or_default();
+        assert!(
+            key.len() == 56 && key.starts_with("RW") && key.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
+            }),
+            "A Moyo update build requires its own minisign public key"
+        );
+    }
     println!("cargo:rustc-env=ARKE_VERSION={version}");
     println!("cargo:rustc-env=ARKE_CHANNEL={channel}");
     println!("cargo:rustc-env=ARKE_COMMIT={commit}");

@@ -36,7 +36,13 @@ pub(crate) fn verify(
     asset: &str,
     version: &str,
 ) -> Result<(), SigError> {
-    verify_with(&KEYS, data, signature, asset, version)
+    // The fork must never accept an official signed binary as its own update.
+    if crate::build_info::RELEASES_REPO == "moyokurumi/Arke" {
+        let key = option_env!("ARKE_MOYO_UPDATE_PUBKEY").ok_or(SigError::Invalid)?;
+        verify_with(&[key], data, signature, asset, version)
+    } else {
+        verify_with(&KEYS, data, signature, asset, version)
+    }
 }
 
 /// [`verify`] with `keys` for Arke's (tests sign with a key of their own).

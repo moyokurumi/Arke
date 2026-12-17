@@ -1,0 +1,139 @@
+name: Moyo ZIP upstream candidate
+
+on:
+  push:
+    branches: [moyo/update-validation]
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        type: boolean
+        description: Rebuild even if this official version already has a successful candidate
+        default: false
+  schedule:
+    - cron: '37 16 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: moyo-upstream-candidate
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'moyokurumi/Arke' && (github.ref == 'refs/heads/moyo/update-validation' || github.event_name == 'workflow_dispatch' || vars.MOYO_FOLLOW_UPSTREAM == 'true')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.lookup.outputs.version }}
+      build: ${{ steps.lookup.outputs.build }}
+      source: ${{ steps.lookup.outputs.source }}
+    steps:
+      - id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
+          REPOSITORY: ${{ github.repository }}
+          CONTROL_SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/Koimsurai/Arke/releases/latest --jq 'select(.prerelease == false and .draft == false) | .tag_name')
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          version=${tag#v}
+          if [[ "$EVENT" == schedule ]]; then
+            source=$(gh api "repos/$REPOSITORY/git/ref/heads/moyo/zip-explorer" --jq .object.sha)
+          else
+            source=$CONTROL_SHA
+          fi
+          [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          artifact="moyo-zip-${version}-${source:0:12}-x64"
+          prior=$(gh api --paginate "repos/$REPOSITORY/actions/artifacts?name=$artifact&per_page=100" --jq '.artifacts[] | select(.expired == false) | .workflow_run.id')
+          if [[ "$REBUILD" != true ]]; then
+            for run in $prior; do
+              [[ "$run" =~ ^[0-9]+$ ]] || exit 1
+              if [[ $(gh api "repos/$REPOSITORY/actions/runs/$run" --jq '.conclusion + ":" + .path') == "success:.github/workflows/moyo-follow-upstream.yml" ]]; then
+                echo 'build=false' >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+          fi
+          echo 'build=true' >> "$GITHUB_OUTPUT"
+
+  candidate:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      SOURCE: ${{ needs.check.outputs.source }}
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.check.outputs.source }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Apply Moyo ZIP changes to the official release
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected release tag' }
+          $tag = "v$env:VERSION"
+          git fetch --no-tags https://github.com/Koimsurai/Arke.git "refs/tags/${tag}:refs/moyo-upstream/candidate"
+          $upstream = git rev-parse 'refs/moyo-upstream/candidate^{commit}'
+          # An unresolved conflict is a failed job, not a partially merged installer.
+          git -c user.name='Moyo CI' -c user.email='ci@users.noreply.github.com' merge --no-ff --no-edit "$upstream"
+          $commit = git rev-parse HEAD
+          "CANDIDATE_SHA=$commit" >> $env:GITHUB_ENV
+          "UPSTREAM_SHA=$upstream" >> $env:GITHUB_ENV
+      - name: Test ZIP navigation and individual extraction
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p arke-core archive::
+          cargo test --locked -p arke-app --lib archive_browse::
+      - name: Build trial installer with auto-update disabled
+        env:
+          ARKE_RELEASES_REPO: ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:ARKE_VERSION = $env:VERSION
+          cargo build --locked -p arke-app --bin arke --profile release-fast
+          New-Item -ItemType Directory -Path stage,output | Out-Null
+          Copy-Item target/release-fast/arke.exe stage/ArkeMoyo.exe
+          New-Item -Path stage/portable.txt -ItemType File | Out-Null
+          Copy-Item LICENSE,NOTICE,THIRD_PARTY_LICENSES.md,THIRD_PARTY_NOTICES.md stage
+          Copy-Item tools/moyo-zip/README.md stage
+          $iscc = (Get-Command ISCC.exe -ErrorAction Ignore).Source
+          if (-not $iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
+          if (-not (Test-Path -LiteralPath $iscc)) { throw 'Inno Setup 6 missing' }
+          & $iscc "/DStageDir=$PWD\stage" "/DMoyoVersion=$env:VERSION" "/O$PWD\output" tools/moyo-zip/installer/ArkeMoyo.iss
+      - name: Verify install, removal and ZIP association
+        run: ./tools/moyo-zip/installer/Test-Installer.ps1
+      - name: Save reproducible current source with the installer
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git archive --format=zip --output=output/ArkeMoyo-source.zip "$env:CANDIDATE_SHA"
+          [ordered]@{
+            upstream_version = $env:VERSION
+            upstream_commit = $env:UPSTREAM_SHA
+            moyo_base = $env:SOURCE
+            candidate_commit = $env:CANDIDATE_SHA
+            installer_sha256 = (Get-FileHash output/ArkeMoyo-Zip-Setup-x64.exe -Algorithm SHA256).Hash.ToLower()
+          } | ConvertTo-Json | Set-Content -Encoding utf8 output/build-info.json
+      - id: key
+        run: '"prefix=$($env:SOURCE.Substring(0,12))" >> $env:GITHUB_OUTPUT'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: moyo-zip-${{ needs.check.outputs.version }}-${{ steps.key.outputs.prefix }}-x64
+          path: output/
+          if-no-files-found: error

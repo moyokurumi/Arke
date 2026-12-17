@@ -10,7 +10,7 @@ function ZipDefault {
 $before = ZipDefault
 $dest = Join-Path $env:RUNNER_TEMP 'Arke installer smoke test'
 $setup = Join-Path $PWD 'output\ArkeMoyo-Zip-Setup-x64.exe'
-$p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$dest""" -PassThru -Wait
+$p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$dest""" -WindowStyle Hidden -PassThru -Wait
 if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
 $exe = Join-Path $dest 'ArkeMoyoInstalled.exe'
 try {
@@ -25,7 +25,7 @@ try {
     if ((ZipDefault) -ne $before) { throw 'Setup changed the ZIP default' }
 } finally {
     $uninstall = Join-Path $dest 'unins000.exe'
-    $p = Start-Process -FilePath $uninstall -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+    $p = Start-Process -FilePath $uninstall -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "Uninstall exited with $($p.ExitCode)" }
 }
 if (Test-Path -LiteralPath $exe) { throw 'Uninstaller left the application executable' }
