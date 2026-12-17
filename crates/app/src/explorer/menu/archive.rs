@@ -241,6 +241,7 @@ impl Explorer {
             "extract-zip-to",
             move |shell, progress, ops| {
                 let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
+                let local_time = |t: std::time::SystemTime| shell.local_parts(t);
                 let result = archive::extract(
                     &path,
                     &dest,
@@ -249,6 +250,7 @@ impl Explorer {
                         cancel: &ops.cancel,
                         progress,
                         decode_legacy: &decode,
+                        local_time: &local_time,
                         password: None,
                         workers: archive_workers(shell, &path, &dest),
                     },
@@ -263,6 +265,7 @@ impl Explorer {
                     job,
                     result,
                     folder: None,
+                    undo: ExtractUndo::of(None),
                 }
             },
             cx,
