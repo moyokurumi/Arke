@@ -119,6 +119,57 @@ jobs:
           & $iscc "/DStageDir=$PWD\stage" "/DMoyoVersion=$env:VERSION" "/O$PWD\output" tools/moyo-zip/installer/ArkeMoyo.iss
       - name: Verify install, removal and ZIP association
         run: ./tools/moyo-zip/installer/Test-Installer.ps1
+      - name: Verify in-place upgrade from the distributed installer
+        if: github.ref == 'refs/heads/moyo/update-validation'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $archive = Join-Path $env:RUNNER_TEMP 'moyo-previous.zip'
+          $legacy = Join-Path $env:RUNNER_TEMP 'moyo-previous'
+          gh api repos/moyokurumi/Arke/actions/artifacts/16596936937/zip > $archive
+          if ((Get-FileHash $archive).Hash -ne '260993be61313a52245b6415c81d5e20e419c0977ae214276d57a3e1e2b334db') { throw 'Unexpected baseline artifact digest' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $legacy
+          $old = @(Get-ChildItem -LiteralPath $legacy -Recurse -File -Filter 'ArkeMoyo-Zip-Setup-x64.exe')
+          if ($old.Count -ne 1) { throw 'Expected one baseline installer' }
+          $dest = Join-Path $env:RUNNER_TEMP 'Moyo upgrade test'
+          $exe = Join-Path $dest 'ArkeMoyoInstalled.exe'
+          $uninstall = Join-Path $dest 'unins000.exe'
+          $classes = 'HKCU:\Software\Classes'
+          $choice = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.zip\UserChoice'
+          $command = "$classes\Moyokurumi.ArkeZip.Installed\shell\open\command"
+          function Value($key, $name) {
+            if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue($name) }
+          }
+          function ZipState {
+            [ordered]@{ default = (Value "$classes\.zip" ''); choice = (Value $choice 'ProgId'); hash = (Value $choice 'Hash') } | ConvertTo-Json -Compress
+          }
+          function Run-Setup($file, $arguments) {
+            $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "Setup failed ($($p.ExitCode)): $file" }
+          }
+          $before = ZipState
+          $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          try {
+            Run-Setup ($old[0].FullName) "$flags /DIR=""$dest"""
+            $initial = (Get-FileHash $exe).Hash
+            $openCommand = Value $command ''
+            if ($openCommand -ne ('"{0}" "%1"' -f $exe)) { throw 'Unexpected baseline ZIP command' }
+            $marker = Join-Path $dest 'ci-user-data-sentinel.txt'
+            Set-Content -LiteralPath $marker -Value 'Preserve this data across upgrade'
+            $markerHash = (Get-FileHash $marker).Hash
+            # No /DIR: upgrade must use the recorded installation directory.
+            Run-Setup (Join-Path $PWD 'output\ArkeMoyo-Zip-Setup-x64.exe') $flags
+            $updated = (Get-FileHash $exe).Hash
+            if ($updated -eq $initial -or $updated -ne (Get-FileHash stage/ArkeMoyo.exe).Hash) { throw 'In-place replacement failed' }
+            if ((Get-FileHash $marker).Hash -ne $markerHash) { throw 'Upgrade modified the user data sentinel' }
+            if (-not (Test-Path -LiteralPath (Join-Path $dest 'portable.txt'))) { throw 'Portable data marker missing' }
+            if ((Value $command '') -ne $openCommand -or (ZipState) -ne $before) { throw 'Upgrade changed ZIP registration or default' }
+            Write-Output 'Previous installer upgraded in place; adjacent test data and ZIP registration preserved.'
+          } finally {
+            if (Test-Path -LiteralPath $uninstall) { Run-Setup $uninstall $flags }
+          }
       - name: Save reproducible current source with the installer
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
