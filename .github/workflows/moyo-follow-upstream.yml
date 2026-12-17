@@ -99,7 +99,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --locked -p arke-core archive::
-          cargo test --locked -p arke-app --lib archive_browse::
+          cargo test --locked -p arke-app --lib explorer::archive::tests::
       - name: Build trial installer with auto-update disabled
         env:
           ARKE_RELEASES_REPO: ''

@@ -1161,11 +1161,12 @@ pub fn extract_entry(
                     cancel: &cancel,
                     progress: &|_| {},
                     decode_legacy: &|_| String::new(),
+                    local_time: &|_| None,
                     password: None,
                     workers: 1,
                 };
                 return Ok(matches!(
-                    write_new_file(dest, &mut file, Some(size), &mut |_| {}, &opts)?,
+                    write_new_file(dest, &mut file, Some(size), None, &mut |_| {}, &opts)?,
                     Written::Done
                 ));
             }
