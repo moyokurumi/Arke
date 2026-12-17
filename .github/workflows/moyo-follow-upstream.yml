@@ -118,6 +118,12 @@ jobs:
           if (-not $iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
           if (-not (Test-Path -LiteralPath $iscc)) { throw 'Inno Setup 6 missing' }
           & $iscc "/DStageDir=$PWD\stage" "/DMoyoVersion=$env:VERSION" "/O$PWD\output" tools/moyo-zip/installer/ArkeMoyo.iss
+      - name: Test the real installer bytes through the update signature gate
+        if: github.ref == 'refs/heads/moyo/update-validation'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:ARKE_TEST_MOYO_INSTALLER = Join-Path $PWD 'output\ArkeMoyo-Zip-Setup-x64.exe'
+          cargo test --locked -p arke-app --lib -- --exact --ignored update::tests::moyo_candidate_installer_passes_the_signed_download_gate
       - name: Verify install, removal and ZIP association
         run: ./tools/moyo-zip/installer/Test-Installer.ps1
       - name: Verify in-place upgrade from the distributed installer

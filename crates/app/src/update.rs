@@ -1648,6 +1648,44 @@ fn unix_now() -> u64 {
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a freshly built Moyo installer"]
+    fn moyo_candidate_installer_passes_the_signed_download_gate() {
+        use super::{check_download_with, signature_path, UpdateError};
+        use crate::update_sig::{tests::TestKey, verify_with};
+        use std::fs;
+
+        let installer = std::env::var_os("ARKE_TEST_MOYO_INSTALLER")
+            .expect("missing installer passed from CI");
+        let bytes = fs::read(installer).unwrap();
+        assert!(bytes.starts_with(b"MZ"));
+        let version = "0.13.2";
+        let asset = format!("arke-{version}-setup.exe");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(&asset);
+        let key = TestKey::new();
+        let public = key.public();
+        let signature = signature_path(&path);
+        let verify = |data: &[u8], sig: &str, name: &str, ver: &str| {
+            verify_with(&[&public], data, sig, name, ver)
+        };
+
+        fs::write(&path, &bytes).unwrap();
+        fs::write(&signature, key.sign(&bytes, &asset, version)).unwrap();
+        drop(check_download_with(&path, "-setup.exe", &verify).unwrap());
+
+        let mut modified = bytes;
+        modified.push(0);
+        fs::write(&path, modified).unwrap();
+        assert!(matches!(
+            check_download_with(&path, "-setup.exe", &verify),
+            Err(UpdateError::BadSignature)
+        ));
+        assert!(!path.exists() && !signature.exists());
+    }
+
     use super::*;
 
     /// The hourly timer checks on every tick, even one a little early, and never twice in a row
