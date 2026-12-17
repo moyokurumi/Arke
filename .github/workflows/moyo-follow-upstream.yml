@@ -186,29 +186,45 @@ jobs:
           $exe = Join-Path $dest 'ArkeMoyoInstalled.exe'
           $uninstall = Join-Path $dest 'unins000.exe'
           $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          $startupLog = Join-Path $env:RUNNER_TEMP 'moyo-startup.stderr'
+          $updateLog = Join-Path $env:RUNNER_TEMP 'moyo-running-update.log'
+          $env:ARKE_LOG_STDERR = '1'
           function Run-Checked($file, $arguments) {
-            $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
-            if ($p.ExitCode -ne 0) { throw "Setup operation exited $($p.ExitCode)" }
+            # Wait for setup itself, not its newly relaunched resident process.
+            $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru
+            if (!$p.WaitForExit(120000)) { throw "Setup operation timed out: $file" }
+            if ($p.ExitCode -ne 0) { throw "Setup operation exited $($p.ExitCode): $file" }
           }
           function Find-Moyo {
             Get-Process -Name ArkeMoyoInstalled -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
           }
+          function Wait-Moyo($excludeId) {
+            for ($i = 0; $i -lt 60; $i++) {
+              $running = @(Find-Moyo)
+              if ($running.Count -eq 1 -and $running[0].Id -ne $excludeId) { return $running[0] }
+              Start-Sleep -Milliseconds 500
+            }
+          }
           try {
             Run-Checked $setup "$flags /DIR=""$dest"""
             # This test exercises installer lifecycle; it cannot use the public feed.
-            Start-Process -FilePath $exe -ArgumentList '--background' -WorkingDirectory $dest -WindowStyle Hidden
-            Start-Sleep -Seconds 4
-            $old = @(Find-Moyo)
-            if ($old.Count -ne 1) { throw 'Expected one running test instance' }
-            $oldId = $old[0].Id
-            Run-Checked $setup "$flags /LAUNCH /BACKGROUND"
-            $new = @()
-            for ($i = 0; $i -lt 20; $i++) {
-              $new = @(Find-Moyo)
-              if ($new.Count -eq 1 -and $new[0].Id -ne $oldId) { break }
-              Start-Sleep -Milliseconds 500
+            $launcher = Start-Process -FilePath $exe -ArgumentList '--background' -WorkingDirectory $dest -WindowStyle Hidden -PassThru -RedirectStandardError $startupLog
+            $old = Wait-Moyo 0
+            if (!$old) {
+              $launcher.Refresh()
+              $state = if ($launcher.HasExited) { "exited=$($launcher.ExitCode)" } else { 'still running' }
+              if (Test-Path -LiteralPath $startupLog) { Get-Content -LiteralPath $startupLog -Tail 40 }
+              throw "Pre-update resident never started (launcher PID $($launcher.Id), $state)"
             }
-            if ($new.Count -ne 1 -or $new[0].Id -eq $oldId) { throw 'Expected replacement running instance' }
+            $oldId = $old.Id
+            Write-Output "Pre-update resident PID: $oldId"
+            Run-Checked $setup "$flags /LAUNCH /BACKGROUND /LOG=""$updateLog"""
+            $new = Wait-Moyo $oldId
+            if (!$new) {
+              if (Test-Path -LiteralPath $updateLog) { Get-Content -LiteralPath $updateLog -Tail 60 }
+              throw 'Expected replacement running instance'
+            }
+            Write-Output "Post-update resident PID: $($new.Id)"
             if ((Get-FileHash $exe).Hash -ne (Get-FileHash stage/ArkeMoyo.exe).Hash) { throw 'Unexpected installed binary' }
             Write-Output 'Running Moyo instance exited and was relaunched by the silent installer.'
           } finally {
