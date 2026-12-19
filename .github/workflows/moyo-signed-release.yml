@@ -141,67 +141,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          if ($env:BASELINE_TAG -notmatch '^v\d+\.\d+\.\d+          $dest = Join-Path $env:RUNNER_TEMP 'Moyo running update test'
-          $setup = Join-Path $PWD 'output\ArkeMoyo-Zip-Setup-x64.exe'
-          $exe = Join-Path $dest 'ArkeMoyoInstalled.exe'
-          $uninstall = Join-Path $dest 'unins000.exe'
-          $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-          $startupLog = Join-Path $env:RUNNER_TEMP 'moyo-startup.stderr'
-          $updateLog = Join-Path $env:RUNNER_TEMP 'moyo-running-update.log'
-          $env:ARKE_LOG_STDERR = '1'
-          function Run-Checked($file, $arguments) {
-            # Wait for setup itself, not its newly relaunched resident process.
-            $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru
-            if (!$p.WaitForExit(120000)) { throw "Setup operation timed out: $file" }
-            if ($p.ExitCode -ne 0) { throw "Setup operation exited $($p.ExitCode): $file" }
-          }
-          function Find-Moyo {
-            Get-Process -Name ArkeMoyoInstalled -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
-          }
-          function Wait-Moyo($excludeId) {
-            for ($i = 0; $i -lt 60; $i++) {
-              $running = @(Find-Moyo)
-              if ($running.Count -eq 1 -and $running[0].Id -ne $excludeId) { return $running[0] }
-              Start-Sleep -Milliseconds 500
-            }
-          }
-          try {
-            Run-Checked $baseline "$flags /DIR=""$dest"""
-            $baselineExeHash = (Get-FileHash -LiteralPath $exe).Hash
-            $profile = Join-Path $dest 'data'
-            New-Item -ItemType Directory -Path $profile -Force | Out-Null
-            $settings = Join-Path $profile 'settings.json'
-            '{"show_hidden":true,"update_auto":false,"theme":"dark"}' | Set-Content -Encoding utf8NoBOM -LiteralPath $settings
-            # This test exercises installer lifecycle; it cannot use the public feed.
-            $launcher = Start-Process -FilePath $exe -ArgumentList '--background' -WorkingDirectory $dest -WindowStyle Hidden -PassThru -RedirectStandardError $startupLog
-            $old = Wait-Moyo 0
-            if (!$old) {
-              $launcher.Refresh()
-              $state = if ($launcher.HasExited) { "exited=$($launcher.ExitCode)" } else { 'still running' }
-              if (Test-Path -LiteralPath $startupLog) { Get-Content -LiteralPath $startupLog -Tail 40 }
-              throw "Pre-update resident never started (launcher PID $($launcher.Id), $state)"
-            }
-            $oldId = $old.Id
-            Write-Output "Pre-update resident PID: $oldId"
-            Run-Checked $setup "$flags /LAUNCH /BACKGROUND /LOG=""$updateLog"""
-            $new = Wait-Moyo $oldId
-            if (!$new) {
-              if (Test-Path -LiteralPath $updateLog) { Get-Content -LiteralPath $updateLog -Tail 60 }
-              throw 'Expected replacement running instance'
-            }
-            Write-Output "Post-update resident PID: $($new.Id)"
-            if ($env:VERSION -ne $baselineVersion -and (Get-FileHash -LiteralPath $exe).Hash -eq $baselineExeHash) { throw 'Baseline executable did not change' }
-            $prefs = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
-            if ($prefs.show_hidden -ne $true -or $prefs.update_auto -ne $false -or $prefs.theme -ne 'dark') { throw 'Portable profile settings were not preserved' }
-            $zipCmd = (Get-Item -LiteralPath 'HKCU:\Software\Classes\Moyokurumi.ArkeZip.Installed\shell\open\command').GetValue('')
-            if ($zipCmd -ne ('"{0}" "%1"' -f $exe)) { throw 'ZIP Open With command not preserved' }
-            if ((Get-FileHash $exe).Hash -ne (Get-FileHash stage/ArkeMoyo.exe).Hash) { throw 'Unexpected installed binary' }
-            Write-Output 'Running Moyo instance exited and was relaunched by the silent installer.'
-          } finally {
-            if (Test-Path -LiteralPath $exe) { Run-Checked $exe '--quit' }
-            if (Test-Path -LiteralPath $uninstall) { Run-Checked $uninstall $flags }
-          }
-) { throw 'Unexpected previously published tag' }
+          if ($env:BASELINE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Unexpected previously published tag' }
           $baselineVersion = $env:BASELINE_TAG.Substring(1)
           $baselineAsset = "arke-$baselineVersion-setup.exe"
           $previous = Join-Path $env:RUNNER_TEMP 'moyo-previous-public'
@@ -209,67 +149,7 @@ jobs:
           gh release download $env:BASELINE_TAG --repo moyokurumi/Arke --dir $previous --pattern $baselineAsset --pattern build-info.json
           $baseline = Join-Path $previous $baselineAsset
           $metadata = Get-Content -LiteralPath (Join-Path $previous 'build-info.json') -Raw | ConvertFrom-Json
-          if ($metadata.upstream_version -ne $baselineVersion -or $metadata.moyo_base -notmatch '^[a-f0-9]{40}          $dest = Join-Path $env:RUNNER_TEMP 'Moyo running update test'
-          $setup = Join-Path $PWD 'output\ArkeMoyo-Zip-Setup-x64.exe'
-          $exe = Join-Path $dest 'ArkeMoyoInstalled.exe'
-          $uninstall = Join-Path $dest 'unins000.exe'
-          $flags = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-          $startupLog = Join-Path $env:RUNNER_TEMP 'moyo-startup.stderr'
-          $updateLog = Join-Path $env:RUNNER_TEMP 'moyo-running-update.log'
-          $env:ARKE_LOG_STDERR = '1'
-          function Run-Checked($file, $arguments) {
-            # Wait for setup itself, not its newly relaunched resident process.
-            $p = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -PassThru
-            if (!$p.WaitForExit(120000)) { throw "Setup operation timed out: $file" }
-            if ($p.ExitCode -ne 0) { throw "Setup operation exited $($p.ExitCode): $file" }
-          }
-          function Find-Moyo {
-            Get-Process -Name ArkeMoyoInstalled -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
-          }
-          function Wait-Moyo($excludeId) {
-            for ($i = 0; $i -lt 60; $i++) {
-              $running = @(Find-Moyo)
-              if ($running.Count -eq 1 -and $running[0].Id -ne $excludeId) { return $running[0] }
-              Start-Sleep -Milliseconds 500
-            }
-          }
-          try {
-            Run-Checked $baseline "$flags /DIR=""$dest"""
-            $baselineExeHash = (Get-FileHash -LiteralPath $exe).Hash
-            $profile = Join-Path $dest 'data'
-            New-Item -ItemType Directory -Path $profile -Force | Out-Null
-            $settings = Join-Path $profile 'settings.json'
-            '{"show_hidden":true,"update_auto":false,"theme":"dark"}' | Set-Content -Encoding utf8NoBOM -LiteralPath $settings
-            # This test exercises installer lifecycle; it cannot use the public feed.
-            $launcher = Start-Process -FilePath $exe -ArgumentList '--background' -WorkingDirectory $dest -WindowStyle Hidden -PassThru -RedirectStandardError $startupLog
-            $old = Wait-Moyo 0
-            if (!$old) {
-              $launcher.Refresh()
-              $state = if ($launcher.HasExited) { "exited=$($launcher.ExitCode)" } else { 'still running' }
-              if (Test-Path -LiteralPath $startupLog) { Get-Content -LiteralPath $startupLog -Tail 40 }
-              throw "Pre-update resident never started (launcher PID $($launcher.Id), $state)"
-            }
-            $oldId = $old.Id
-            Write-Output "Pre-update resident PID: $oldId"
-            Run-Checked $setup "$flags /LAUNCH /BACKGROUND /LOG=""$updateLog"""
-            $new = Wait-Moyo $oldId
-            if (!$new) {
-              if (Test-Path -LiteralPath $updateLog) { Get-Content -LiteralPath $updateLog -Tail 60 }
-              throw 'Expected replacement running instance'
-            }
-            Write-Output "Post-update resident PID: $($new.Id)"
-            if ((Get-FileHash -LiteralPath $exe).Hash -eq $baselineExeHash) { throw 'Baseline executable did not change' }
-            $prefs = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
-            if ($prefs.show_hidden -ne $true -or $prefs.update_auto -ne $false -or $prefs.theme -ne 'dark') { throw 'Portable profile settings were not preserved' }
-            $zipCmd = (Get-Item -LiteralPath 'HKCU:\Software\Classes\Moyokurumi.ArkeZip.Installed\shell\open\command').GetValue('')
-            if ($zipCmd -ne ('"{0}" "%1"' -f $exe)) { throw 'ZIP Open With command not preserved' }
-            if ((Get-FileHash $exe).Hash -ne (Get-FileHash stage/ArkeMoyo.exe).Hash) { throw 'Unexpected installed binary' }
-            Write-Output 'Running Moyo instance exited and was relaunched by the silent installer.'
-          } finally {
-            if (Test-Path -LiteralPath $exe) { Run-Checked $exe '--quit' }
-            if (Test-Path -LiteralPath $uninstall) { Run-Checked $uninstall $flags }
-          }
- -or $metadata.moyo_update_public_key -cne $env:ARKE_MOYO_UPDATE_PUBKEY -or (Get-FileHash -LiteralPath $baseline).Hash -ne $metadata.installer_sha256) { throw 'Published baseline mismatch' }
+          if ($metadata.upstream_version -ne $baselineVersion -or $metadata.moyo_base -notmatch '^[a-f0-9]{40}$' -or $metadata.moyo_update_public_key -cne $env:ARKE_MOYO_UPDATE_PUBKEY -or (Get-FileHash -LiteralPath $baseline).Hash -ne $metadata.installer_sha256) { throw 'Published baseline mismatch' }
           $dest = Join-Path $env:RUNNER_TEMP 'Moyo running update test'
           $setup = Join-Path $PWD 'output\ArkeMoyo-Zip-Setup-x64.exe'
           $exe = Join-Path $dest 'ArkeMoyoInstalled.exe'
@@ -319,7 +199,7 @@ jobs:
               throw 'Expected replacement running instance'
             }
             Write-Output "Post-update resident PID: $($new.Id)"
-            if ((Get-FileHash -LiteralPath $exe).Hash -eq $baselineExeHash) { throw 'Baseline executable did not change' }
+            if ($env:VERSION -ne $baselineVersion -and (Get-FileHash -LiteralPath $exe).Hash -eq $baselineExeHash) { throw 'Baseline executable did not change' }
             $prefs = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
             if ($prefs.show_hidden -ne $true -or $prefs.update_auto -ne $false -or $prefs.theme -ne 'dark') { throw 'Portable profile settings were not preserved' }
             $zipCmd = (Get-Item -LiteralPath 'HKCU:\Software\Classes\Moyokurumi.ArkeZip.Installed\shell\open\command').GetValue('')
