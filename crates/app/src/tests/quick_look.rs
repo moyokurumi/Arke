@@ -488,3 +488,75 @@ fn the_quick_look_card_is_sized_by_its_edges(cx: &mut TestAppContext) {
         "back to the first width"
     );
 }
+
+/// Only the Space target may start a download. An adjacent cloud item remains a placeholder
+/// even when the card follows the cursor to it before the first provider responds.
+#[cfg(windows)]
+#[gpui::test]
+fn cloud_download_is_space_only_and_cannot_replace_the_next_preview(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let a = file("a.txt", 5);
+    let mut a_online = a.clone();
+    a_online.attributes = 0x400000; // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    let mut b_online = file("b.txt", 5);
+    b_online.attributes = a_online.attributes;
+    let root = Path::new(r"C:\q");
+    let a_path = root.join("a.txt");
+    fs.insert_dir(root, vec![a_online, b_online]);
+    fs.set_content(&a_path, b"hello".to_vec());
+    fs.hang(&a_path);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), r"C:\q");
+    wait_until(cx, &view, "load", loaded(r"C:\q"));
+    cx.simulate_keystrokes("down space");
+    wait_until_app(cx, &view, "downloading explicit target", |v, cx| {
+        v.preview.read(cx).shown().is_some_and(|p| {
+            p.entry.name.as_ref() == "a.txt" && matches!(p.body, PreviewBody::CloudDownloading)
+        })
+    });
+    cx.simulate_keystrokes("down");
+    let b_is_placeholder = |v: &Explorer, cx: &App| {
+        v.preview.read(cx).shown().is_some_and(|p| {
+            p.entry.name.as_ref() == "b.txt" && matches!(p.body, PreviewBody::Cloud)
+        })
+    };
+    wait_until_app(cx, &view, "neighbor not downloaded", b_is_placeholder);
+    fs.add_entry(root, a);
+    fs.release(&a_path);
+    cx.run_until_parked();
+    assert!(view.update(cx, |v, cx| b_is_placeholder(v, cx)));
+    cx.simulate_keystrokes("escape");
+    assert!(!view.update(cx, |v, _| v.quick_look.open));
+}
+
+/// After hydration the card can use the fresh file attributes, before the directory listing
+/// catches up. The test releases the mock provider but deliberately never sends a watch event.
+#[cfg(windows)]
+#[gpui::test]
+fn space_previews_downloaded_cloud_file_before_the_folder_watcher(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let a = file("a.txt", 5);
+    let mut a_online = a.clone();
+    a_online.attributes = 0x400000;
+    let root = Path::new(r"C:\q");
+    let path = root.join("a.txt");
+    fs.insert_dir(root, vec![a_online]);
+    fs.set_content(&path, b"hello".to_vec());
+    fs.hang(&path);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), r"C:\q");
+    wait_until(cx, &view, "load", loaded(r"C:\q"));
+    cx.simulate_keystrokes("down space");
+    wait_until_app(cx, &view, "downloading", |v, cx| {
+        v.preview
+            .read(cx)
+            .shown()
+            .is_some_and(|p| matches!(p.body, PreviewBody::CloudDownloading))
+    });
+    fs.add_entry(root, a);
+    fs.release(&path);
+    wait_until_app(cx, &view, "downloaded text preview", |v, cx| {
+        v.preview
+            .read(cx)
+            .shown()
+            .is_some_and(|p| matches!(p.body, PreviewBody::Text { .. }))
+    });
+}

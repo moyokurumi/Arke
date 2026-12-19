@@ -3655,6 +3655,12 @@ preview.cloud:
   fr: "Fichier en ligne uniquement ; il est téléchargé à l'ouverture"
   ko: "온라인 전용 파일입니다. 열면 다운로드됩니다"
   th: "ไฟล์ออนไลน์เท่านั้น จะดาวน์โหลดเมื่อเปิด"
+preview.cloud_downloading:
+  en: "Downloading this file for preview…"
+  ja: "プレビューするファイルをダウンロード中…"
+preview.cloud_download_failed:
+  en: "Could not download this file. Close the preview and press Space to try again."
+  ja: "ファイルをダウンロードできませんでした。閉じてから Space キーで再試行してください。"
 # ─── Whole-computer search (search box scope)
 search.index_enable_tip:
   en: "Index file names on local drives"

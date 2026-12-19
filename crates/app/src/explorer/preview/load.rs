@@ -525,6 +525,13 @@ pub(super) fn media_details_of(
     read
 }
 
+/// Whether a reader may follow additional local paths (e.g. multipart archives).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PreviewScope {
+    Ordinary,
+    JustDownloaded,
+}
+
 /// The listing of the archive at `path`, for [`load`].
 fn load_archive(
     fs: &dyn Fs,
@@ -532,6 +539,7 @@ fn load_archive(
     path: &Path,
     entry: &Entry,
     archive: arke_core::archive::ArchiveKind,
+    scope: PreviewScope,
 ) -> PreviewData {
     let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
     let remote = arke_core::remote::is_remote(path);
@@ -539,7 +547,7 @@ fn load_archive(
         // RAR and compressed tars are read by Windows' libarchive, which opens the file (and any
         // further volumes) itself rather than through `Fs`, and a split set (`x.7z.001`) is
         // several files, so neither can be read from a server.
-        if remote {
+        if remote || scope == PreviewScope::JustDownloaded {
             return PreviewData::Nothing;
         }
         return archive_preview(arke_core::archive::list_path(
@@ -555,7 +563,9 @@ fn load_archive(
     let listing = arke_core::archive::list(archive, reader, ARCHIVE_ITEMS, &decode);
     // A zip that spans disks isn't readable from this one file: read it from the disk.
     archive_preview(match listing {
-        Err(arke_core::archive::ArchiveError::NotZip { .. }) if !remote => {
+        Err(arke_core::archive::ArchiveError::NotZip { .. })
+            if !remote && scope == PreviewScope::Ordinary =>
+        {
             arke_core::archive::list_path(archive, path, ARCHIVE_ITEMS, &decode)
         }
         listing => listing,
@@ -563,6 +573,10 @@ fn load_archive(
 }
 
 /// Read and decode on a background thread.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit preview read scope constrains archive access"
+)]
 pub(super) fn load(
     fs: &dyn Fs,
     shell: &dyn Shell,
@@ -572,6 +586,7 @@ pub(super) fn load(
     sort: arke_core::SortSpec,
     pdf_target: (u32, u32),
     svg: &gpui::SvgRenderer,
+    scope: PreviewScope,
 ) -> PreviewData {
     // A `.ts` recording is a video (D703), told by its first bytes.
     let kind = sniffed_kind(fs, path, entry);
@@ -583,7 +598,7 @@ pub(super) fn load(
         return load_office(fs, path, size, office, 0);
     }
     if let Some(archive) = archive_kind(&entry.name) {
-        return load_archive(fs, shell, path, entry, archive);
+        return load_archive(fs, shell, path, entry, archive, scope);
     }
     // A plain gzip file: `.tar.gz` was listed above as an archive.
     if entry.extension() == "gz" {
@@ -733,7 +748,13 @@ impl PreviewPane {
             // leaves a new file under the name): the list's entry has moved on, and the preview
             // reads the file again. Only the two values compared here, so nothing is polled and
             // nothing is read per frame (#434).
-            let change = saved_since(&preview.entry, &entry);
+            let mut change = saved_since(&preview.entry, &entry);
+            if change == Saved::Details
+                && preview.entry.is_cloud_placeholder() != entry.is_cloud_placeholder()
+                && !matches!(preview.body, PreviewBody::CloudDownloading)
+            {
+                change = Saved::Content;
+            }
             if change != Saved::Same {
                 let created = preview.entry.created;
                 preview.entry = entry.clone();
@@ -749,7 +770,7 @@ impl PreviewPane {
             // New item: reset "actual size" to fit.
             self.reset_zoom(cx);
         }
-        self.start_preview(path, entry, pdf_target, cx);
+        self.start_preview(path, entry, pdf_target, PreviewScope::Ordinary, cx);
     }
 
     /// The preview already shows this item and its content stands: a PDF may need its page
@@ -786,6 +807,7 @@ impl PreviewPane {
         path: PathBuf,
         entry: Entry,
         pdf_target: (u32, u32),
+        scope: PreviewScope,
         cx: &mut Context<Self>,
     ) {
         let generation = self.previewer.next_generation();
@@ -885,6 +907,7 @@ impl PreviewPane {
                     sort,
                     pdf_target,
                     &svg,
+                    scope,
                 );
                 // The pictures a Markdown file shows from its folder (#554) come after its text,
                 // which shows first.
@@ -893,7 +916,8 @@ impl PreviewPane {
                     _ => Vec::new(),
                 };
                 let _ = tx.send(AppEvent::Preview { generation, data });
-                if !pictures.is_empty()
+                if scope == PreviewScope::Ordinary
+                    && !pictures.is_empty()
                     && let Some(dir) = path.parent()
                 {
                     let images = load_markdown_images(fs.as_ref(), dir, &pictures);

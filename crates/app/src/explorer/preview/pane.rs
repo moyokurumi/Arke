@@ -250,6 +250,13 @@ impl PreviewPane {
         self.previewer.zoom.wheel = 0.;
         if !keep {
             self.set_preview(None, cx);
+        } else if let Some(preview) = self.preview.as_mut()
+            && matches!(
+                preview.body,
+                PreviewBody::CloudDownloading | PreviewBody::CloudDownloadFailed
+            )
+        {
+            preview.body = PreviewBody::Cloud;
         }
         cx.notify();
     }
@@ -1041,7 +1048,7 @@ impl PreviewPane {
                 media_placeholder(*since, &preview.path, &preview.entry)
             }
             PreviewBody::Loading(since) => loading_skeleton(*since),
-            PreviewBody::Cloud => div()
+            PreviewBody::Cloud | PreviewBody::CloudDownloading | PreviewBody::CloudDownloadFailed => div()
                 .size_full()
                 .flex()
                 .flex_col()
@@ -1056,7 +1063,11 @@ impl PreviewPane {
                         .size(crate::theme::scaled_px(32.))
                         .text_color(theme::text_subtle()),
                 )
-                .child(t!("preview.cloud").to_string())
+                .child(match preview.body {
+                    PreviewBody::CloudDownloading => t!("preview.cloud_downloading"),
+                    PreviewBody::CloudDownloadFailed => t!("preview.cloud_download_failed"),
+                    _ => t!("preview.cloud"),
+                }.to_string())
                 .into_any_element(),
             PreviewBody::Unreadable(reason) => div()
                 .size_full()
