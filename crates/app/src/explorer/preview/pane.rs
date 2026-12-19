@@ -23,7 +23,7 @@ use rust_i18n::t;
 use super::super::details::DateTexts;
 use super::super::sizes::Total;
 use super::super::{AppEvent, Services, entry_icon, kind_icon, typed_icon};
-use super::load::{PdfCache, gzip_summary, shows_pixel_size};
+use super::load::{PdfCache, PreviewScope, gzip_summary, shows_pixel_size};
 use super::quick_look::media_loading;
 use super::select::TextSelect;
 use super::zoom::{DOC_ZOOM_NORMAL, Zoom, fit_rect};
@@ -198,7 +198,7 @@ impl PreviewPane {
                 .filter(|p| hiding_changed && p.entry.is_dir_like())
                 .map(|p| (p.path.clone(), p.entry.clone()));
             if let Some((path, entry)) = folder {
-                self.start_preview(path, entry, self.pdf_target(), cx);
+                self.start_preview(path, entry, self.pdf_target(), PreviewScope::Ordinary, cx);
             }
             cx.notify();
         }
