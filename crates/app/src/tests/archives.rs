@@ -1336,6 +1336,9 @@ fn an_archive_is_extracted_from_inside(cx: &mut TestAppContext) {
     zip.finish().unwrap();
 
     let world = World::new();
+    // The queue writes to disk; this test\u{2019}s navigation uses a fake listing.
+    let made = disk.path().join("one");
+    world.disk.insert_dir(&made, vec![dir("sub"), file("a.txt", 9)]);
     let root = arke_core::archive_path::ArchivePath::new(&archive, "").unwrap();
     let root = root.to_path().to_string_lossy().into_owned();
     let items = vec![dir("sub"), file("a.txt", 9)];
@@ -1348,7 +1351,6 @@ fn an_archive_is_extracted_from_inside(cx: &mut TestAppContext) {
     run_command(&view, cx, MenuCommand::ExtractAll);
     click_drawn(cx, "zip-confirm");
     wait_until(cx, &view, "extracted", |v| v.archives.jobs.is_empty());
-    let made = disk.path().join("one");
     assert_eq!(std::fs::read(made.join("a.txt")).unwrap(), b"extracted");
     assert!(made.join("sub").join("b.txt").exists());
     let here = view.update(cx, |v, _| (v.error.clone(), v.notice.text.is_some()));
