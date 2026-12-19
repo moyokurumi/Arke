@@ -1,6 +1,9 @@
 name: Arke 0.14.0 installer and update validation
 on:
   workflow_dispatch:
+  push:
+    branches: ['moyo/validate-v0.14.0-cloud']
+    paths: ['.github/workflows/ci.yml']
 
 permissions:
   contents: read
