@@ -36,10 +36,24 @@ pub(crate) fn verify(
     asset: &str,
     version: &str,
 ) -> Result<(), SigError> {
-    verify_for_repo(crate::build_info::RELEASES_REPO, option_env!("ARKE_MOYO_UPDATE_PUBKEY"), data, signature, asset, version)
+    verify_for_repo(
+        crate::build_info::RELEASES_REPO,
+        option_env!("ARKE_MOYO_UPDATE_PUBKEY"),
+        data,
+        signature,
+        asset,
+        version,
+    )
 }
 
-fn verify_for_repo(repo: &str, moyo_key: Option<&str>, data: &[u8], signature: &str, asset: &str, version: &str) -> Result<(), SigError> {
+fn verify_for_repo(
+    repo: &str,
+    moyo_key: Option<&str>,
+    data: &[u8],
+    signature: &str,
+    asset: &str,
+    version: &str,
+) -> Result<(), SigError> {
     if repo == "moyokurumi/Arke" {
         let key = moyo_key.ok_or(SigError::Invalid)?;
         verify_with(&[key], data, signature, asset, version)
@@ -193,13 +207,41 @@ pub(crate) mod tests {
         let verify_moyo = |key, sig, bytes, file, release| {
             verify_for_repo("moyokurumi/Arke", key, bytes, sig, file, release)
         };
-        assert_eq!(verify_moyo(Some(key.as_str()), &signed, data, asset, version), Ok(()));
-        assert_eq!(verify_moyo(None, &signed, data, asset, version), Err(SigError::Invalid));
-        assert_eq!(verify_moyo(Some(KEYS[0]), &signed, data, asset, version), Err(SigError::Invalid));
-        assert_eq!(verify_moyo(Some(key.as_str()), &foreign, data, asset, version), Err(SigError::Invalid));
-        assert_eq!(verify_moyo(Some(key.as_str()), &signed, b"modified", asset, version), Err(SigError::Invalid));
-        assert_eq!(verify_moyo(Some(key.as_str()), &signed, data, asset, "0.13.3"), Err(SigError::Mismatch));
-        assert_eq!(verify_for_repo("Koimsurai/Arke", Some(key.as_str()), data, &signed, asset, version), Err(SigError::Invalid));
+        assert_eq!(
+            verify_moyo(Some(key.as_str()), &signed, data, asset, version),
+            Ok(())
+        );
+        assert_eq!(
+            verify_moyo(None, &signed, data, asset, version),
+            Err(SigError::Invalid)
+        );
+        assert_eq!(
+            verify_moyo(Some(KEYS[0]), &signed, data, asset, version),
+            Err(SigError::Invalid)
+        );
+        assert_eq!(
+            verify_moyo(Some(key.as_str()), &foreign, data, asset, version),
+            Err(SigError::Invalid)
+        );
+        assert_eq!(
+            verify_moyo(Some(key.as_str()), &signed, b"modified", asset, version),
+            Err(SigError::Invalid)
+        );
+        assert_eq!(
+            verify_moyo(Some(key.as_str()), &signed, data, asset, "0.13.3"),
+            Err(SigError::Mismatch)
+        );
+        assert_eq!(
+            verify_for_repo(
+                "Koimsurai/Arke",
+                Some(key.as_str()),
+                data,
+                &signed,
+                asset,
+                version
+            ),
+            Err(SigError::Invalid)
+        );
     }
 
     #[test]

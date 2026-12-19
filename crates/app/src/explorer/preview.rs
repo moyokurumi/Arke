@@ -65,6 +65,7 @@ use rust_i18n::t;
 use super::{AppEvent, Explorer, kind_icon, spawn_thread};
 use office::{SlidesView, WorkbookView};
 
+mod cloud_preview;
 mod folder_total;
 mod load;
 mod office;
@@ -77,6 +78,8 @@ mod video;
 mod zoom;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
+// The Length column reads lengths the way the preview's details do (`explorer/length.rs`).
+pub(super) use load::media_details_of;
 pub(super) use pane::preview_frame;
 pub(crate) use pane::{PreviewEvent, PreviewIcon, PreviewPane, PreviewProps};
 pub(crate) use pdf_pane::RenderedPage;
@@ -231,9 +234,16 @@ pub(crate) enum PreviewBody {
     Nothing,
     /// Cloud placeholder: content isn't local and reading would trigger a download, so it's skipped
     Cloud,
+    /// A Space-key request is downloading this one placeholder.
+    CloudDownloading,
+    /// The cloud provider did not make the requested item available.
+    CloudDownloadFailed,
     /// An archive that can't be listed, with the localized reason (e.g. a RAR on a Windows without
     /// a RAR reader), so it doesn't look like an empty preview
     Unreadable(SharedString),
+    /// In an archive whose password isn't given yet, with a button to give it: looking at a file
+    /// never asks by itself
+    Locked,
 }
 
 /// A picture a Markdown file shows from its own folder, decoded.
@@ -298,6 +308,7 @@ pub(crate) enum PreviewData {
         thumb: Option<Arc<RenderImage>>,
     },
     Unreadable(String),
+    Locked,
     Nothing,
 }
 
@@ -383,6 +394,9 @@ pub(crate) struct QuickLook {
     pub(crate) open: bool,
     /// Quick Look was just dismissed and is fading out (see `motion::Leaving`).
     pub(crate) closing: Option<crate::motion::Leaving<()>>,
+    cloud_download: Option<cloud_preview::CloudDownload>,
+    // The folder watcher may still show the old attributes just after a download.
+    cloud_local: Option<(PathBuf, Entry)>,
 }
 
 /// How long the selection rests before the external preview program is told about it, so that
@@ -432,7 +446,16 @@ impl Explorer {
     /// would contradict the status line. Quick Look follows the cursor regardless, since Space on
     /// the cursor item asks for it explicitly.
     fn preview_target(&self) -> Option<(PathBuf, Entry)> {
-        self.item_target(self.quick_look.open)
+        let (path, mut entry) = self.item_target(self.quick_look.open)?;
+        if self.quick_look.open
+            && entry.is_cloud_placeholder()
+            && let Some((downloaded_path, downloaded_entry)) = &self.quick_look.cloud_local
+            && *downloaded_path == path
+            && saved_since(downloaded_entry, &entry) != Saved::Content
+        {
+            entry = downloaded_entry.clone();
+        }
+        Some((path, entry))
     }
 
     /// [`preview_target`](Self::preview_target); `follow_cursor` takes the cursor item even when
@@ -518,7 +541,9 @@ impl Explorer {
             self.measured.ui_scale,
         );
         let key = if self.media_ok(&dir, cx) {
-            crate::media::MediaKey::at(path.clone(), &entry, None)
+            self.media.update(cx, |media, cx| {
+                media.shown_key(path.clone(), &entry, None, cx)
+            })
         } else {
             crate::media::MediaKey::unread(&dir, &entry, false)
         };
@@ -560,6 +585,24 @@ impl Explorer {
             self.preview.update(cx, PreviewPane::clear);
             return;
         };
+        if self
+            .quick_look
+            .cloud_download
+            .as_ref()
+            .is_some_and(|request| request.path != path)
+        {
+            self.quick_look.cloud_download = None;
+        }
+        if self
+            .quick_look
+            .cloud_local
+            .as_ref()
+            .is_some_and(|(downloaded, saved)| {
+                *downloaded != path || saved_since(saved, &entry) == Saved::Content
+            })
+        {
+            self.quick_look.cloud_local = None;
+        }
         self.preview.update(cx, |p, cx| p.show(path, entry, cx));
     }
 
@@ -586,7 +629,8 @@ impl Explorer {
                     self.open_file(path.clone(), cx);
                 }
             }
-            PreviewEvent::OpenWith(path) => self.choose_app(path.clone(), window),
+            PreviewEvent::OpenWith(path) => self.choose_app(path.clone(), window, cx),
+            PreviewEvent::GivePassword(path) => self.give_password(path.clone()),
             PreviewEvent::CopyPath { path, is_dir } => {
                 self.copy_paths(&[(path.clone(), *is_dir)], cx);
             }
@@ -655,8 +699,13 @@ impl Explorer {
     /// to the preview, which redraws on its own (this pane doesn't).
     pub(super) fn preview_result(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         let folder_total = matches!(event, AppEvent::PreviewFolderTotal { .. });
+        if matches!(event, AppEvent::PreviewUnpacked { .. }) {
+            // Quick Look's video starts when the pane is drawn (`sync_video`).
+            cx.notify();
+        }
         self.preview.update(cx, |p, cx| match event {
             AppEvent::Preview { generation, data } => p.handle_preview(generation, data, cx),
+            AppEvent::PreviewUnpacked { generation, copy } => p.unpacked(generation, copy),
             AppEvent::PanePdfPage(page) => p.handle_pane_pdf_page(page, cx),
             AppEvent::PreviewText { generation, update } => {
                 p.handle_preview_text(generation, update, cx);
@@ -747,17 +796,28 @@ impl Explorer {
     /// (`external.rs`). When neither works (exe gone, a pipe that isn't there and no fallback, a
     /// setting it can't read), Arke's Quick Look opens instead.
     pub(super) fn space_preview(&mut self, cx: &mut Context<Self>) {
+        // Only the initial, explicit Space press authorizes a download. Arrowing through
+        // Quick Look and the automatic side pane never authorize another one.
+        if !self.quick_look.open
+            && let Some((path, entry)) = self.item_target(true)
+            && cloud_preview::can_download(&path, &entry)
+        {
+            self.external_look = ExternalLook::default();
+            self.toggle_quick_look(cx);
+            self.download_for_look(path, entry, cx);
+            return;
+        }
         let program = crate::external::Preview::parse(
             &crate::settings::SettingsStore::global(cx)
                 .read(cx)
                 .settings
                 .external_preview,
         );
-        // Servers (SFTP, WebDAV) are Arke's own; another program can't read them.
+        // Servers (SFTP, WebDAV) and archives are Arke's own; another program can't read them.
         let item = (program.is_some() && !self.quick_look.open)
             .then(|| self.item_target(true))
             .flatten()
-            .filter(|(path, _)| !arke_core::remote::is_remote(path));
+            .filter(|(path, _)| !arke_core::site::off_disk(path));
         let (Some(program), Some((item, _))) = (program, item) else {
             self.toggle_quick_look(cx);
             return;
@@ -802,10 +862,9 @@ impl Explorer {
         if store.settings.external_preview_switch.trim().is_empty() {
             return;
         }
-        let Some((path, _)) = self
-            .item_target(true)
-            .filter(|(path, _)| !arke_core::remote::is_remote(path))
-        else {
+        let Some((path, _)) = self.item_target(true).filter(|(path, entry)| {
+            !arke_core::site::off_disk(path) && !entry.is_cloud_placeholder()
+        }) else {
             return;
         };
         let look = &self.external_look;
@@ -836,7 +895,14 @@ impl Explorer {
         if look.told.as_ref() == Some(&path) {
             return;
         }
-        look.told = Some(path.clone());
+        // A delayed switch must not open an item that is no longer selected or has gone online-only.
+        if !self
+            .item_target(true)
+            .is_some_and(|(current, entry)| current == path && !entry.is_cloud_placeholder())
+        {
+            return;
+        }
+        self.external_look.told = Some(path.clone());
         let settings = &crate::settings::SettingsStore::global(cx).read(cx).settings;
         let message = settings.external_preview_switch.clone();
         let Some(Ok(program)) = crate::external::Preview::parse(&settings.external_preview) else {
@@ -857,6 +923,9 @@ impl Explorer {
         if self.quick_look.open {
             self.quick_look.closing = None;
         } else {
+            // Stop future reads; an in-flight provider call might complete after dismissal.
+            self.quick_look.cloud_download = None;
+            self.quick_look.cloud_local = None;
             crate::motion::Leaving::start(self, (), |this| &mut this.quick_look.closing, cx);
             if self.quick_look.closing.is_some() {
                 cx.spawn(async move |this, cx| {

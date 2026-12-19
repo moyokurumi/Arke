@@ -307,9 +307,11 @@ fn main() {
     if repo == "moyokurumi/Arke" {
         let key = std::env::var("ARKE_MOYO_UPDATE_PUBKEY").unwrap_or_default();
         assert!(
-            key.len() == 56 && key.starts_with("RW") && key.bytes().all(|b| {
-                b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
-            }),
+            key.len() == 56
+                && key.starts_with("RW")
+                && key
+                    .bytes()
+                    .all(|b| { b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=') }),
             "A Moyo update build requires its own minisign public key"
         );
     }

@@ -1653,12 +1653,12 @@ mod tests {
     #[test]
     #[ignore = "requires a freshly built Moyo installer"]
     fn moyo_candidate_installer_passes_the_signed_download_gate() {
-        use super::{check_download_with, signature_path, UpdateError};
+        use super::{UpdateError, check_download_with, signature_path};
         use crate::update_sig::{tests::TestKey, verify_with};
         use std::fs;
 
-        let installer = std::env::var_os("ARKE_TEST_MOYO_INSTALLER")
-            .expect("missing installer passed from CI");
+        let installer =
+            std::env::var_os("ARKE_TEST_MOYO_INSTALLER").expect("missing installer passed from CI");
         let bytes = fs::read(installer).unwrap();
         assert!(bytes.starts_with(b"MZ"));
         let version = "0.13.2";

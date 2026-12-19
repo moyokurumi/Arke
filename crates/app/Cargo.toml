@@ -19,8 +19,8 @@ name = "arke"
 path = "src/main.rs"
 
 [dependencies]
-tempfile.workspace = true
 arke-core.workspace = true
+arke-lang.workspace = true
 arke-notes.workspace = true
 arke-platform.workspace = true
 arke-remote.workspace = true
@@ -100,6 +100,10 @@ features = [
     "Win32_UI_WindowsAndMessaging",
 ]
 
+[features]
+# A made-up phone for screenshots and recordings (`demo_phone.rs`); never in a release build.
+demo-devices = ["arke-remote/test-support"]
+
 [build-dependencies]
 embed-resource = "3"
 # Packs the texts for `texts.rs`; the translations are read as `rust_i18n::i18n!` reads them
@@ -108,6 +112,7 @@ rust-i18n-support = { version = "4", features = ["codegen"] }
 
 [dev-dependencies]
 rust-i18n-support = { version = "4", features = ["codegen"] }
+tempfile.workspace = true
 # Node ids for accessibility actions in tests; the version gpui uses.
 accesskit = "0.24"
 # Signs test downloads with a throwaway key

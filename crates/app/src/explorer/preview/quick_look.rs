@@ -981,14 +981,24 @@ impl PreviewPane {
                     open(),
                 );
             }
-            PreviewBody::Cloud => {
+            PreviewBody::Cloud
+            | PreviewBody::CloudDownloading
+            | PreviewBody::CloudDownloadFailed => {
                 return look_empty(
                     gpui::svg()
                         .path(crate::assets::Icon::Cloud.path())
                         .size(theme::icon_hero() / 2.)
                         .text_color(theme::text_subtle())
                         .into_any_element(),
-                    Some(t!("preview.cloud").into_owned().into()),
+                    Some(
+                        match preview.body {
+                            PreviewBody::CloudDownloading => t!("preview.cloud_downloading"),
+                            PreviewBody::CloudDownloadFailed => t!("preview.cloud_download_failed"),
+                            _ => t!("preview.cloud"),
+                        }
+                        .into_owned()
+                        .into(),
+                    ),
                     open(),
                 );
             }
@@ -997,6 +1007,17 @@ impl PreviewPane {
                     preview_icon(preview, theme::icon_hero()),
                     Some(reason.clone()),
                     open(),
+                );
+            }
+            PreviewBody::Locked => {
+                return look_empty(
+                    gpui::svg()
+                        .path(crate::assets::Icon::Lock.path())
+                        .size(theme::icon_hero() / 2.)
+                        .text_color(theme::text_subtle())
+                        .into_any_element(),
+                    Some(t!("preview.locked").into_owned().into()),
+                    Self::password_button("ql-password", true, cx),
                 );
             }
             PreviewBody::Document(doc) => {
