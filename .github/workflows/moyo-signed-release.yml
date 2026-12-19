@@ -11,6 +11,9 @@ on:
         type: boolean
         description: Rebuild even if the release already exists; never replaces assets
         default: false
+  push:
+    branches: ['main']
+    paths: ['.github/workflows/moyo-signed-release.yml']
   schedule:
     - cron: '37 16 * * *'
 
@@ -24,7 +27,12 @@ concurrency:
 
 jobs:
   check:
-    if: github.repository == 'moyokurumi/Arke' && (github.event_name == 'workflow_dispatch' || vars.MOYO_PUBLISH_RELEASES == 'true')
+    if: >-
+      github.repository == 'moyokurumi/Arke' && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'schedule' && vars.MOYO_PUBLISH_RELEASES == 'true') ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.event.head_commit.message == 'Release tested Arke Moyo v0.14.0'))
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.lookup.outputs.version }}
@@ -36,7 +44,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REBUILD: ${{ inputs.rebuild }}
-          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          EXPECTED_VERSION: ${{ github.event_name == 'push' && '0.14.0' || inputs.expected_version }}
+          EXPECTED_SOURCE: ${{ github.event_name == 'push' && '19eb933beb2adad5a2b64f09a43b8e2ea71c68e6' || '' }}
           REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
@@ -58,6 +67,7 @@ jobs:
           # Only use the dedicated fork branch for release code; main hosts the scheduler.
           source=$(gh api "repos/$REPOSITORY/git/ref/heads/moyo/update-validation" --jq .object.sha)
           [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          [[ -z "$EXPECTED_SOURCE" || "$source" == "$EXPECTED_SOURCE" ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "source=$source" >> "$GITHUB_OUTPUT"
           echo 'build=true' >> "$GITHUB_OUTPUT"
