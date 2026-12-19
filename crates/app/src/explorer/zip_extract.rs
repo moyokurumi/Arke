@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::Context;
+use gpui::{AppContext, Context};
 use rust_i18n::t;
 
 use super::{Explorer, spawn_thread};
