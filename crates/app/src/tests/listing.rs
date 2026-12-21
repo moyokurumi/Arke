@@ -188,6 +188,67 @@ fn a_space_typed_as_a_character_opens_quick_look(cx: &mut TestAppContext) {
     );
 }
 
+/// Japanese IMEs can deliver U+3000 when Space is pressed. Use the normal Quick Look binding
+/// on the idle file list, but keep U+3000 as text when composed or typed in a name.
+#[gpui::test]
+fn fullwidth_space_from_ime_only_previews_on_idle_list(cx: &mut TestAppContext) {
+    const FULLWIDTH: &str = "\u{3000}";
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\ime-space",
+        vec![
+            file("a\u{3000}b.txt", 1),
+            file("a\u{3000}c.txt", 1),
+            file("notes.txt", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\ime-space");
+    wait_until(cx, &view, "load", loaded(r"C:\ime-space"));
+    cx.simulate_keystrokes("down");
+
+    cx.simulate_input_method_text(FULLWIDTH, false);
+    assert!(view.update(cx, |v, _| v.quick_look.open));
+    cx.simulate_input_method_text(FULLWIDTH, true);
+    assert!(
+        view.update(cx, |v, _| v.quick_look.open),
+        "no repeat toggle"
+    );
+    cx.simulate_input_method_text(FULLWIDTH, false);
+    assert!(!view.update(cx, |v, _| v.quick_look.open));
+
+    cx.simulate_keystrokes("a");
+    cx.simulate_input_method_text(FULLWIDTH, false);
+    cx.simulate_keystrokes("c");
+    assert!(!view.update(cx, |v, _| v.quick_look.open));
+    assert_eq!(
+        view.update(cx, |v, _| selected_name(v)).as_deref(),
+        Some("a\u{3000}c.txt")
+    );
+}
+
+/// A whitespace-only composition commit is text, not a Quick Look shortcut.
+#[gpui::test]
+fn fullwidth_space_committed_from_composition_does_not_preview(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    const FULLWIDTH: &str = "\u{3000}";
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\ime-space", vec![file("notes.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\ime-space");
+    wait_until(cx, &view, "load", loaded(r"C:\ime-space"));
+    cx.simulate_keystrokes("down");
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.replace_and_mark_text_in_range(None, FULLWIDTH, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_input_method_text(FULLWIDTH, false);
+    assert!(
+        !view.update(cx, |v, _| v.quick_look.open),
+        "commit is not a key"
+    );
+}
+
 /// With an input method (Chinese, Japanese): nothing is selected while it composes, and what it
 /// composes shows in a box under the cursor item; the text it commits selects as typed letters do.
 #[gpui::test]

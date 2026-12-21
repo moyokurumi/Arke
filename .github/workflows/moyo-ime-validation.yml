@@ -1,0 +1,44 @@
+name: Windows IME preview validation
+
+on:
+  push:
+    branches: [moyo/ime-fullwidth-space-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/moyo/ime-fullwidth-space-preview' && github.repository == 'moyokurumi/Arke'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: ime-validation
+          save-if: false
+      - name: Test full-width Space and existing Quick Look keyboard path
+        run: |
+          cargo test --locked -p arke-app --lib fullwidth_space
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p arke-app --lib a_space_typed_as_a_character_opens_quick_look
+      - name: Build isolated Windows preview
+        run: |
+          cargo build --locked -p arke-app --bin arke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path dist
+          Copy-Item target/debug/arke.exe dist/arke-ime-test.exe
+          New-Item -ItemType File -Path dist/portable.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Arke-Moyo-IME-preview-Windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
