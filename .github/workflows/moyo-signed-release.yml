@@ -11,6 +11,9 @@ on:
         type: boolean
         description: Rebuild even if the release already exists; never replaces assets
         default: false
+  push:
+    branches: [main]
+    paths: ['.github/moyo-release-requests/v0.14.1-ime.txt']
   schedule:
     - cron: '37 16 * * *'
 
@@ -38,6 +41,7 @@ jobs:
           REBUILD: ${{ inputs.rebuild }}
           EXPECTED_VERSION: ${{ inputs.expected_version }}
           REPOSITORY: ${{ github.repository }}
+          RELEASE_EVENT: ${{ github.event_name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -57,6 +61,10 @@ jobs:
           # Only use the dedicated fork branch for release code; main hosts the scheduler.
           source=$(gh api "repos/$REPOSITORY/git/ref/heads/moyo/update-validation" --jq .object.sha)
           [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$RELEASE_EVENT" == push && ( "$version" != 0.14.1 || "$source" != 2d09520042c3dfe924a72a6a95d2c03f3b2dd065 ) ]]; then
+            echo "Push-triggered IME release no longer matches the approved candidate." >&2
+            exit 1
+          fi
           {
             echo "previous=$previous"
             echo "version=$version"
@@ -97,11 +105,16 @@ jobs:
           $commit = git rev-parse HEAD
           "CANDIDATE_SHA=$commit" >> $env:GITHUB_ENV
           "UPSTREAM_SHA=$upstream" >> $env:GITHUB_ENV
-      - name: Test cloud preview, ZIP and signatures
+      - name: Test IME preview, cloud preview, ZIP and signatures
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           rustup show
+          cargo test --locked -p arke-app --lib fullwidth_space
+          cargo test --locked -p arke-app --lib a_space_typed_as_a_character_opens_quick_look
+          cargo test --locked -p arke-app --lib delete_in_quick_look_moves_to_the_next_item
+          cargo test --locked -p arke-app --lib delete_of_the_last_item_in_quick_look_shows_the_previous_one
+          cargo test --locked -p arke-app --lib delete_of_the_only_item_closes_quick_look
           cargo test --locked -p arke-app --lib cloud_preview::tests::
           cargo test --locked -p arke-app --lib cloud_download_is_space_only_and_cannot_replace_the_next_preview
           cargo test --locked -p arke-app --lib space_previews_downloaded_cloud_file_before_the_folder_watcher
