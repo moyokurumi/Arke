@@ -188,6 +188,67 @@ fn a_space_typed_as_a_character_opens_quick_look(cx: &mut TestAppContext) {
     );
 }
 
+/// Japanese IMEs can deliver U+3000 when Space is pressed. Use the normal Quick Look binding
+/// on the idle file list, but keep U+3000 as text when composed or typed in a name.
+#[gpui::test]
+fn fullwidth_space_from_ime_only_previews_on_idle_list(cx: &mut TestAppContext) {
+    const FULLWIDTH: &str = "\u{3000}";
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\ime-space",
+        vec![
+            file("a\u{3000}b.txt", 1),
+            file("a\u{3000}c.txt", 1),
+            file("notes.txt", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\ime-space");
+    wait_until(cx, &view, "load", loaded(r"C:\ime-space"));
+    cx.simulate_keystrokes("down");
+
+    cx.simulate_input_method_text(FULLWIDTH, false);
+    assert!(view.update(cx, |v, _| v.quick_look.open));
+    cx.simulate_input_method_text(FULLWIDTH, true);
+    assert!(
+        view.update(cx, |v, _| v.quick_look.open),
+        "no repeat toggle"
+    );
+    cx.simulate_input_method_text(FULLWIDTH, false);
+    assert!(!view.update(cx, |v, _| v.quick_look.open));
+
+    cx.simulate_keystrokes("a");
+    cx.simulate_input_method_text(FULLWIDTH, false);
+    cx.simulate_keystrokes("c");
+    assert!(!view.update(cx, |v, _| v.quick_look.open));
+    assert_eq!(
+        view.update(cx, |v, _| selected_name(v)).as_deref(),
+        Some("a\u{3000}c.txt")
+    );
+}
+
+/// A whitespace-only composition commit is text, not a Quick Look shortcut.
+#[gpui::test]
+fn fullwidth_space_committed_from_composition_does_not_preview(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    const FULLWIDTH: &str = "\u{3000}";
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\ime-space", vec![file("notes.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\ime-space");
+    wait_until(cx, &view, "load", loaded(r"C:\ime-space"));
+    cx.simulate_keystrokes("down");
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.replace_and_mark_text_in_range(None, FULLWIDTH, None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_input_method_text(FULLWIDTH, false);
+    assert!(
+        !view.update(cx, |v, _| v.quick_look.open),
+        "commit is not a key"
+    );
+}
+
 /// With an input method (Chinese, Japanese): nothing is selected while it composes, and what it
 /// composes shows in a box under the cursor item; the text it commits selects as typed letters do.
 #[gpui::test]
@@ -1084,6 +1145,55 @@ fn marquee_selects_rows(cx: &mut TestAppContext) {
     // Click on empty space clears the selection.
     cx.simulate_click(start, Modifiers::none());
     assert!(view.update(cx, |v, _| v.selection.is_empty()));
+}
+
+/// #1950: dragging a box with Ctrl flips what it reaches (Explorer's way): selected items inside
+/// it are unselected, unselected ones selected, and ones it stops reaching go back to how they
+/// were when the drag began.
+#[gpui::test]
+fn a_ctrl_marquee_flips_what_it_reaches(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\m", 6);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    cx.run_until_parked();
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    // The items in the order the rows show them.
+    let all: Vec<String> = view.update(cx, |v, _| {
+        v.view()
+            .map_or_default(|view| view.iter().map(|e| e.name.to_string()).collect())
+    });
+    assert_eq!(all.len(), 6, "{all:?}");
+    // The first four rows are selected before the drag.
+    view.update(cx, |v, _| {
+        v.selection
+            .select_names(all[..4].iter().map(|n| Arc::from(n.as_str())));
+    });
+    let x = bounds.left() + px(200.);
+    let at = |rows: f32| point(x, bounds.top() + row * rows);
+    let pick = |ixs: &[usize]| -> Vec<String> { ixs.iter().map(|&i| all[i].clone()).collect() };
+    // From the empty space below the rows up to the middle of the third row: the box reaches
+    // rows 3 and 4 (selected, so they leave the selection) and 5 and 6 (they join it).
+    cx.simulate_mouse_down(at(6.5), MouseButton::Left, Modifiers::control());
+    cx.simulate_mouse_move(at(2.5), Some(MouseButton::Left), Modifiers::control());
+    assert_eq!(
+        view.update(cx, |v, _| selected_names(v)),
+        pick(&[0, 1, 4, 5])
+    );
+    // The box shrinks to rows 5 and 6: rows 3 and 4 are selected again, 5 and 6 flipped.
+    cx.simulate_mouse_move(at(4.5), Some(MouseButton::Left), Modifiers::control());
+    assert_eq!(
+        view.update(cx, |v, _| selected_names(v)),
+        pick(&[0, 1, 2, 3, 4, 5])
+    );
+    // And to rows 4 to 6: row 4 leaves the selection, 5 and 6 join it.
+    cx.simulate_mouse_move(at(3.5), Some(MouseButton::Left), Modifiers::control());
+    cx.simulate_mouse_up(at(3.5), MouseButton::Left, Modifiers::control());
+    assert_eq!(
+        view.update(cx, |v, _| selected_names(v)),
+        pick(&[0, 1, 2, 4, 5])
+    );
 }
 
 /// Details rows end with their last column, like Explorer's: the row (and its selection wash)

@@ -216,7 +216,8 @@ impl EntityInputHandler for Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.list_ime.clear() {
+        let was_composing = self.list_ime.clear();
+        if was_composing {
             cx.notify();
         }
         // As for a key: none between the clicks and the rename (#89).
@@ -231,7 +232,12 @@ impl EntityInputHandler for Explorer {
         // text, after the key message: whether that message was the keyboard repeating a held key
         // is what the window knows (`last_key_down_repeated`).
         let repeated = window.last_key_down_repeated();
-        if text == " " && !self.typeahead.is_typing(std::time::Instant::now()) {
+        // Japanese IMEs can send an ideographic space instead of a half-width space.
+        // Don't turn a composition commit or a space in an active filename search into a key.
+        if matches!(text, " " | "\u{3000}")
+            && !was_composing
+            && !self.typeahead.is_typing(std::time::Instant::now())
+        {
             if self.list_ime.forwarding_space.get() {
                 return;
             }
