@@ -97,7 +97,7 @@ impl Explorer {
         }
         dialog.browsing = true;
         let request = crate::shell::PickRequest {
-            directories: true,
+            folders: true,
             title: t!("zip_extract.destination").into_owned(),
             filter_name: String::new(),
             patterns: String::new(),
