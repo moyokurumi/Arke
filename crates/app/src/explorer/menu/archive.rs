@@ -132,11 +132,14 @@ fn report(ops: &crate::shell::OpProgress, p: ExtractProgress) {
     });
 }
 
-/// The archive is fine but compressed in a way Arke has no reader for.
+/// The archive may well be fine, but Arke's reader for it can't get it out: compressed or
+/// encrypted in a way it doesn't know, or decoded wrongly.
 const fn can_not_read(e: &archive::ArchiveError) -> bool {
     matches!(
         e,
         archive::ArchiveError::UnsupportedMethod { .. }
+            | archive::ArchiveError::Unreadable { .. }
+            | archive::ArchiveError::Locked { .. }
             | archive::ArchiveError::SystemUnsupported { .. }
             | archive::ArchiveError::SystemReaderMissing { .. }
     )
@@ -241,14 +244,16 @@ impl Explorer {
             cx.notify();
             return;
         }
-        let Some(model) = self.model.as_ref() else {
-            return;
+        let (parent, show_destination) = match destination {
+            Some((path, show)) => (path, Some(show)),
+            None => {
+                let Some(folder) = self.targets_dir() else {
+                    return;
+                };
+                let beside = archive_path.parent().filter(|_| in_archive(folder));
+                (beside.unwrap_or(folder).to_path_buf(), None)
+            }
         };
-        let beside = archive_path.parent().filter(|_| in_archive(&model.path));
-        let (parent, show_destination) = destination.map_or_else(
-            || (beside.unwrap_or(&model.path).to_path_buf(), None),
-            |(path, show)| (path, Some(show)),
-        );
         let work = Extraction {
             archive: archive_path,
             here: here || show_destination.is_some(),
@@ -369,7 +374,7 @@ impl Explorer {
     /// this tab's extraction or compression running now, if any (#407). Items in an archive are
     /// unpacked first, and their zip goes into the folder the archive is in.
     pub(super) fn start_compress(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
-        if let Some(parent) = self.current_path().map(folder_on_disk) {
+        if let Some(parent) = self.targets_dir().map(folder_on_disk) {
             self.compress_into(targets, parent, cx);
         }
     }
