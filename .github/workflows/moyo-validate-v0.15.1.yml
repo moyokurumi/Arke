@@ -24,7 +24,10 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cargo fmt --all --check
-          cargo test --locked -p arke-app --lib tests::archives::
+          # This test changes a process-wide preference; Cargo's parallel test harness shares it.
+          # Upstream nextest runs it in isolation. Match that isolation here without skipping it.
+          cargo test --locked -p arke-app --lib tests::archives::the_setting_goes_into_every_archive -- --exact
+          cargo test --locked -p arke-app --lib tests::archives:: -- --skip tests::archives::the_setting_goes_into_every_archive
           cargo test --locked -p arke-app --lib fullwidth_space
           cargo test --locked -p arke-app --lib a_held_space
           cargo test --locked -p arke-app --lib a_space_typed_as_a_character_opens_quick_look
