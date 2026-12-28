@@ -239,18 +239,14 @@ fn fullwidth_space_from_ime_only_previews_on_idle_list(cx: &mut TestAppContext) 
 /// A whitespace-only composition commit is text, not a Quick Look shortcut.
 #[gpui::test]
 fn fullwidth_space_committed_from_composition_does_not_preview(cx: &mut TestAppContext) {
-    use gpui::EntityInputHandler as _;
+    use crate::explorer::TypedList as _;
     const FULLWIDTH: &str = "\u{3000}";
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\ime-space", vec![file("notes.txt", 1)]);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\ime-space");
     wait_until(cx, &view, "load", loaded(r"C:\ime-space"));
     cx.simulate_keystrokes("down");
-    cx.update(|window, cx| {
-        view.update(cx, |v, cx| {
-            v.replace_and_mark_text_in_range(None, FULLWIDTH, None, window, cx);
-        });
-    });
+    view.update(cx, |v, cx| v.compose(FULLWIDTH, cx));
     cx.run_until_parked();
     cx.simulate_input_method_text(FULLWIDTH, false);
     assert!(

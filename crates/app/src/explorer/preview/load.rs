@@ -836,7 +836,7 @@ pub(super) fn load(
             .ok()
             .flatten()
             .map_or(PreviewData::Nothing, picture_data),
-        FileKind::Text | FileKind::Code => load_text(fs, shell, path, entry),
+        FileKind::Text | FileKind::Code => load_text(fs, shell, path, entry, scope),
         _ => PreviewData::Nothing,
     }
 }
@@ -861,7 +861,13 @@ fn handler_picture(
 }
 
 /// The start of a text file, its code colored.
-fn load_text(fs: &dyn Fs, shell: &dyn Shell, path: &Path, entry: &Entry) -> PreviewData {
+fn load_text(
+    fs: &dyn Fs,
+    shell: &dyn Shell,
+    path: &Path,
+    entry: &Entry,
+    scope: PreviewScope,
+) -> PreviewData {
     let Ok(bytes) = fs.read_head(path, TEXT_HEAD) else {
         return PreviewData::Nothing;
     };
